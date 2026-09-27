@@ -29,11 +29,19 @@ export default function DashboardPage() {
   const deleteMonitor = useDeleteMonitor();
 
   const [showForm, setShowForm] = useState(false);
-  const [form, setForm] = useState({ name: "", url: "", interval_seconds: 60 });
+  const [showAdvanced, setShowAdvanced] = useState(false);
+  const [form, setForm] = useState({
+    name: "",
+    url: "",
+    interval_seconds: 60,
+    failure_threshold: 2,
+    notify_webhook_url: "",
+    notify_email: "",
+  });
 
   const total = monitors.length;
-  const down = monitors.filter((m) => !m.is_active).length;
-  const active = total - down;
+  const down = monitors.filter((m) => m.status === "down").length;
+  const active = monitors.filter((m) => m.status === "up").length;
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -41,9 +49,20 @@ export default function DashboardPage() {
       name: form.name,
       url: form.url,
       interval_seconds: form.interval_seconds,
+      failure_threshold: form.failure_threshold,
+      notify_webhook_url: form.notify_webhook_url || null,
+      notify_email: form.notify_email || null,
     });
-    setForm({ name: "", url: "", interval_seconds: 60 });
+    setForm({
+      name: "",
+      url: "",
+      interval_seconds: 60,
+      failure_threshold: 2,
+      notify_webhook_url: "",
+      notify_email: "",
+    });
     setShowForm(false);
+    setShowAdvanced(false);
   };
 
   if (checkingAuth) return null;
@@ -108,7 +127,60 @@ export default function DashboardPage() {
                     value={form.interval_seconds}
                     onChange={(e) => setForm({ ...form, interval_seconds: Number(e.target.value) })}
                   />
+                  <p className="mt-1 text-[11px] text-muted-foreground">
+                    Cada monitor pode ter seu próprio intervalo (min. 30s).
+                  </p>
                 </div>
+
+                <div className="md:col-span-4">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvanced((v) => !v)}
+                    className="text-xs font-medium text-muted-foreground underline underline-offset-2 hover:text-foreground"
+                  >
+                    {showAdvanced ? "Ocultar opções avançadas" : "Opções avançadas (sensibilidade e notificações)"}
+                  </button>
+                </div>
+
+                {showAdvanced && (
+                  <>
+                    <div>
+                      <Label htmlFor="failure_threshold">Falhas até declarar offline</Label>
+                      <Input
+                        id="failure_threshold"
+                        type="number"
+                        min={1}
+                        max={10}
+                        value={form.failure_threshold}
+                        onChange={(e) => setForm({ ...form, failure_threshold: Number(e.target.value) })}
+                      />
+                      <p className="mt-1 text-[11px] text-muted-foreground">
+                        Evita falso positivo por uma falha isolada (flapping).
+                      </p>
+                    </div>
+                    <div className="md:col-span-2">
+                      <Label htmlFor="notify_webhook_url">Webhook (Slack/Discord)</Label>
+                      <Input
+                        id="notify_webhook_url"
+                        type="url"
+                        placeholder="https://hooks.slack.com/..."
+                        value={form.notify_webhook_url}
+                        onChange={(e) => setForm({ ...form, notify_webhook_url: e.target.value })}
+                      />
+                    </div>
+                    <div>
+                      <Label htmlFor="notify_email">E-mail para alertas</Label>
+                      <Input
+                        id="notify_email"
+                        type="email"
+                        placeholder="time@empresa.com"
+                        value={form.notify_email}
+                        onChange={(e) => setForm({ ...form, notify_email: e.target.value })}
+                      />
+                    </div>
+                  </>
+                )}
+
                 <div className="flex items-end md:col-span-3">
                   <Button type="submit" disabled={createMonitor.isPending}>
                     {createMonitor.isPending ? "Criando..." : "Criar monitor"}

@@ -36,6 +36,7 @@ O sistema utiliza uma arquitetura assíncrona baseada em **FastAPI, PostgreSQL, 
 | **PostgreSQL**   | Banco de dados       |
 | **Redis**        | Fila e Pub/Sub       |
 | **Taskiq**       | Workers e scheduler  |
+| **prometheus-client** | Métricas (`/metrics`) |
 | **Alembic**      | Migrations           |
 | **Pydantic**     | Validação de dados   |
 | **JWT**          | Autenticação         |
@@ -216,6 +217,15 @@ alembic upgrade head
 uvicorn app.main:app --reload --port 8000
 ```
 
+### Rodando os testes
+
+```bash
+cd backend
+pytest -q
+```
+
+Os testes usam SQLite em memória e não dependem de PostgreSQL/Redis reais.
+
 Caso o PowerShell bloqueie a execução do ambiente virtual:
 
 ```powershell
@@ -275,6 +285,12 @@ Documentação interativa:
 
 ```text
 http://localhost:8000/docs
+```
+
+Métricas (Prometheus):
+
+```text
+http://localhost:8000/metrics
 ```
 
 ---
@@ -346,6 +362,8 @@ frontend/.env.local
 | `DELETE` | `/api/v1/monitors/{id}`        | Remove um monitor         |
 | `GET`    | `/api/v1/monitors/{id}/logs`   | Histórico de verificações |
 | `GET`    | `/api/v1/monitors/{id}/uptime` | Uptime e latência média   |
+| `GET`    | `/api/v1/monitors/{id}/history` | Série histórica agregada (buckets) para gráficos |
+| `GET`    | `/api/v1/monitors/{id}/incidents` | Histórico de incidentes do monitor |
 
 ### WebSocket
 
@@ -412,27 +430,106 @@ Durante a validação foram identificados e corrigidos problemas relacionados a:
 | PostgreSQL           | ✅      |
 | Frontend             | ✅      |
 | Build de produção    | ✅      |
-| Testes automatizados | 🔲     |
+| Testes automatizados | ✅      |
+| Testes de integração | ✅      |
+| Detecção real de offline | ✅  |
+| Métricas / observabilidade | ✅ |
+| Gráficos históricos  | ✅      |
+| Notificações de incidentes | ✅ |
+| Múltiplos intervalos | ✅      |
 
 ---
 
+## 🔭 Evolução recente
+
+* [x] Testes automatizados com `pytest` (`backend/tests/`)
+* [x] Testes de integração com `httpx.AsyncClient` (`ASGITransport` contra a app real)
+* [x] Identificação real de monitores offline (debounce anti-flapping via `failure_threshold`)
+* [x] Métricas e observabilidade (`/metrics` no formato Prometheus + logging estruturado em JSON)
+* [x] Gráficos históricos de disponibilidade e latência (`/monitors/{id}/history` + gráficos no dashboard)
+* [x] Notificações de incidentes (webhook Slack/Discord-compatível e e-mail SMTP)
+* [x] Suporte a múltiplos intervalos de monitoramento (scheduler por "tick" respeitando `interval_seconds` de cada monitor)
+
+Veja a seção **"🆕 Detalhes da evolução"** abaixo para como cada item foi implementado.
+
 ## 🔭 Próximas melhorias
 
-* [ ] Adicionar testes automatizados com `pytest`
-* [ ] Adicionar testes de integração com `httpx.AsyncClient`
-* [ ] Melhorar a identificação de monitores realmente offline
-* [ ] Expandir métricas e observabilidade
-* [ ] Adicionar gráficos históricos de disponibilidade e latência
-* [ ] Implementar notificações de incidentes
-* [ ] Adicionar suporte a múltiplos intervalos de monitoramento
+* [ ] Multi-tenancy / times e permissões por organização
+* [ ] Status pages públicas por monitor/grupo
+* [ ] Retenção e agregação automática de `ping_logs` antigos (rollup)
+* [ ] Suporte a monitores TCP/ICMP além de HTTP
+* [ ] Autenticação via OAuth (Google/GitHub) além de e-mail/senha
+
+---
+
+## 🆕 Detalhes da evolução
+
+### ✅ Testes automatizados (`pytest` + `httpx.AsyncClient`)
+
+* `backend/tests/conftest.py`: banco SQLite in-memory (via `aiosqlite`), com override do `get_db` e um cliente `httpx.AsyncClient` (`ASGITransport`) apontando direto para a app FastAPI — sem precisar subir um servidor.
+* Um tipo de coluna `GUID` (`app/db/types.py`) foi criado para os UUIDs funcionarem tanto no PostgreSQL (produção) quanto no SQLite (testes).
+* `test_security.py`: hashing de senha e JWT.
+* `test_auth_api.py` / `test_monitors_api.py`: fluxos de autenticação, CRUD de monitores, isolamento entre usuários (404 ao tentar acessar monitor de outro usuário), uptime e histórico.
+* `test_worker_offline_detection.py`: valida o debounce anti-flapping com `respx` mockando as chamadas HTTP do worker.
+* `test_scheduler.py`: valida que cada monitor respeita seu próprio intervalo.
+
+Rodar localmente:
+
+```bash
+cd backend
+pip install -r requirements.txt
+pytest -q
+```
+
+### ✅ Identificação real de monitores offline
+
+Antes, o frontend tratava `is_active = false` (monitoramento pausado) como "fora do ar" — um bug conceitual. Agora:
+
+* Cada monitor tem um `status` real, calculado no backend: `up`, `down`, `paused` ou `pending`.
+* Uma falha isolada não abre incidente nem marca o monitor como offline: é necessário atingir `failure_threshold` falhas **consecutivas** (configurável por monitor, padrão 2) — evita falso positivo por instabilidade de rede pontual.
+* A recuperação (`up`) é reportada assim que há 1 sucesso, para não atrasar a boa notícia.
+* Os campos `consecutive_failures`, `consecutive_successes`, `last_status` e `last_checked_at` ficam disponíveis na API para transparência.
+
+### ✅ Métricas e observabilidade
+
+* `GET /metrics`: métricas no formato Prometheus (`prometheus-client`), incluindo requisições HTTP, duração de checagens, incidentes abertos/resolvidos, notificações enviadas e gauges de monitores up/down/pausados.
+* Logging estruturado em JSON (`app/core/logging.py`), com middleware de observabilidade que loga método, rota, status e duração de cada requisição.
+* Um background task atualiza os gauges agregados periodicamente (`METRICS_REFRESH_SECONDS`).
+
+### ✅ Gráficos históricos de disponibilidade e latência
+
+* Novo endpoint `GET /monitors/{id}/history?hours=24&bucket_minutes=60`: agrega os `ping_logs` em buckets de tempo, retornando uptime % e latência média/p95 por bucket.
+* No frontend, cada monitor pode ser expandido (clique na linha) para ver gráficos de barras (disponibilidade) e área (latência) com `recharts`, além dos últimos incidentes.
+
+### ✅ Notificações de incidentes
+
+* `app/services/notification_service.py`: dispara notificações ao abrir e ao resolver um incidente.
+* Dois canais opcionais, configuráveis por monitor: **webhook** (compatível com Slack/Discord) e **e-mail** (via SMTP, configurado globalmente em `backend/.env`).
+* Falhas ao notificar nunca quebram a checagem do monitor (best-effort, contabilizado em métricas).
+
+Variáveis de ambiente adicionais para e-mail (opcional):
+
+```text
+SMTP_HOST=smtp.seuservidor.com
+SMTP_PORT=587
+SMTP_USER=alertas@suaempresa.com
+SMTP_PASSWORD=senha
+SMTP_FROM=alertas@suaempresa.com
+SMTP_USE_TLS=true
+```
+
+### ✅ Múltiplos intervalos de monitoramento
+
+* Antes, o scheduler verificava **todos** os monitores ativos a cada 10 segundos fixos, ignorando o campo `interval_seconds` de cada um.
+* Agora o scheduler roda em um "tick" curto e configurável (`SCHEDULER_TICK_SECONDS`, padrão 5s) e só enfileira a checagem de um monitor quando seu próprio `interval_seconds` individual já venceu — permitindo, por exemplo, um monitor crítico a cada 30s e outro menos importante a cada 30 minutos, sem duplicar processos.
 
 ---
 
 ## 📌 Observação
 
-Atualmente, o indicador **"Fora do Ar"** considera monitores com `is_active = false`, representando monitoramento pausado. Uma evolução prevista é utilizar o último `ping_log` ou incidentes abertos para representar o estado real de disponibilidade.
+O indicador **"Fora do ar"** agora reflete o estado real do monitor (`status`), calculado a partir das checagens HTTP com debounce anti-flapping — e não mais `is_active`, que passou a representar exclusivamente "monitoramento pausado".
 
-O projeto ainda não possui uma suíte de testes automatizados. A validação atual foi realizada manualmente utilizando PostgreSQL, Redis, API, workers, scheduler e build de produção.
+A suíte de testes automatizados (`pytest` + `httpx.AsyncClient`) cobre autenticação, CRUD de monitores, a lógica de detecção de offline/recuperação e o scheduler multi-intervalo. A validação end-to-end (PostgreSQL, Redis, API, worker, scheduler e build de produção do frontend) continua sendo feita manualmente como complemento.
 
 ---
 

@@ -3,7 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { api } from "@/lib/api";
-import type { Monitor, MonitorCreate, PingLog, UptimeStats } from "@/types";
+import type { Incident, Monitor, MonitorCreate, MonitorHistory, PingLog, UptimeStats } from "@/types";
 
 const KEY = "monitors";
 
@@ -71,6 +71,31 @@ export function useMonitorUptime(monitorId: string, days = 7) {
     queryFn: async () =>
       (await api.get<UptimeStats>(`/monitors/${monitorId}/uptime`, { params: { days } })).data,
     enabled: !!monitorId,
+    refetchInterval: 30_000,
+  });
+}
+
+/** Série histórica agregada (buckets), usada nos gráficos de disponibilidade e latência. */
+export function useMonitorHistory(monitorId: string, hours = 24, bucketMinutes = 60) {
+  return useQuery({
+    queryKey: ["history", monitorId, hours, bucketMinutes],
+    queryFn: async () =>
+      (
+        await api.get<MonitorHistory>(`/monitors/${monitorId}/history`, {
+          params: { hours, bucket_minutes: bucketMinutes },
+        })
+      ).data,
+    enabled: !!monitorId,
+    refetchInterval: 60_000,
+  });
+}
+
+export function useMonitorIncidents(monitorId: string, limit = 20, options?: { enabled?: boolean }) {
+  return useQuery({
+    queryKey: ["incidents", monitorId, limit],
+    queryFn: async () =>
+      (await api.get<Incident[]>(`/monitors/${monitorId}/incidents`, { params: { limit } })).data,
+    enabled: !!monitorId && (options?.enabled ?? true),
     refetchInterval: 30_000,
   });
 }
