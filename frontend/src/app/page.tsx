@@ -11,6 +11,7 @@ import { Label } from "@/components/ui/label";
 import { PulseMark } from "@/components/pulse-mark";
 import { PulseStrip } from "@/components/pulse-strip";
 import { MonitorRow } from "@/components/monitor-row";
+import { ThemeToggle } from "@/components/theme-toggle";
 
 export default function DashboardPage() {
   const router = useRouter();
@@ -84,6 +85,7 @@ export default function DashboardPage() {
               <LogOut className="h-4 w-4" />
               Sair
             </Button>
+            <ThemeToggle />
           </div>
         </header>
 
@@ -91,7 +93,7 @@ export default function DashboardPage() {
           <PulseStrip active={active} down={down} total={total} />
 
           <div
-            className={`grid overflow-hidden rounded-lg border border-border bg-panel transition-all duration-200 ${
+            className={`surface grid overflow-hidden rounded-xl border border-border bg-panel transition-all duration-200 ${
               showForm ? "grid-rows-[1fr] opacity-100" : "grid-rows-[0fr] border-0 opacity-0"
             }`}
           >
@@ -190,7 +192,7 @@ export default function DashboardPage() {
             </div>
           </div>
 
-          <div className="rounded-lg border border-border bg-panel px-5">
+          <div className="surface rounded-xl border border-border bg-panel px-5">
             {isLoading && (
               <p className="py-8 text-center text-sm text-muted-foreground">Carregando...</p>
             )}

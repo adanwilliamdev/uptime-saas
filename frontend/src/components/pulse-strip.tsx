@@ -20,19 +20,30 @@ export function PulseStrip({
   const lineColor = total === 0 ? "hsl(var(--muted-foreground))" : allOperational ? "hsl(var(--signal-up))" : "hsl(var(--signal-down))";
 
   return (
-    <div className="relative overflow-hidden rounded-lg border border-border bg-panel">
+    <div className="surface relative overflow-hidden rounded-xl border border-border bg-panel">
       <svg
         viewBox="0 0 800 90"
         preserveAspectRatio="none"
-        className="absolute inset-0 h-full w-full opacity-[0.35]"
+        className="absolute inset-0 h-full w-full"
         aria-hidden="true"
       >
+        {/* Calm base wave */}
         <path
-          d="M0 45 L120 45 L145 12 L170 78 L195 45 L340 45 L365 22 L385 68 L405 45 L560 45 L585 12 L610 78 L635 45 L800 45"
+          d="M-20 45 C 60 20, 100 20, 180 45 S 300 70, 380 45 S 500 20, 580 45 S 700 70, 780 45 S 860 20, 900 45"
           fill="none"
           stroke={lineColor}
+          strokeOpacity="0.14"
           strokeWidth="2"
-          className="animate-pulse-line"
+        />
+        {/* Traveling highlight along the same curve */}
+        <path
+          d="M-20 45 C 60 20, 100 20, 180 45 S 300 70, 380 45 S 500 20, 580 45 S 700 70, 780 45 S 860 20, 900 45"
+          fill="none"
+          stroke={lineColor}
+          strokeOpacity="0.55"
+          strokeWidth="2.5"
+          strokeLinecap="round"
+          className="animate-wave-travel"
         />
       </svg>
 

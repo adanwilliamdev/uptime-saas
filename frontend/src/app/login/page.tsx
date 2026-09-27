@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { PulseMark } from "@/components/pulse-mark";
+import { ThemeToggle } from "@/components/theme-toggle";
 import { useLogin, useRegister } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
 
@@ -47,21 +48,33 @@ export default function LoginPage() {
         <svg
           viewBox="0 0 600 400"
           preserveAspectRatio="none"
-          className="pointer-events-none absolute inset-0 h-full w-full opacity-[0.25]"
+          className="pointer-events-none absolute inset-0 h-full w-full"
           aria-hidden="true"
         >
           <path
-            d="M-20 220 L120 220 L150 160 L185 280 L215 220 L340 220 L370 130 L400 310 L430 220 L620 220"
+            d="M-20 220 C 40 160, 100 160, 160 220 S 280 280, 340 220 S 460 160, 520 220 S 640 280, 700 220"
             fill="none"
             stroke="hsl(var(--primary))"
+            strokeOpacity="0.18"
             strokeWidth="2"
-            className="animate-pulse-line"
+          />
+          <path
+            d="M-20 220 C 40 160, 100 160, 160 220 S 280 280, 340 220 S 460 160, 520 220 S 640 280, 700 220"
+            fill="none"
+            stroke="hsl(var(--primary))"
+            strokeOpacity="0.6"
+            strokeWidth="2.5"
+            strokeLinecap="round"
+            className="animate-wave-travel"
           />
         </svg>
 
-        <div className="relative flex items-center gap-2.5">
-          <PulseMark className="h-7 w-7" />
-          <span className="font-display text-lg font-semibold tracking-tight">Uptime</span>
+        <div className="relative flex items-center justify-between gap-2.5">
+          <div className="flex items-center gap-2.5">
+            <PulseMark className="h-7 w-7" />
+            <span className="font-display text-lg font-semibold tracking-tight">Uptime</span>
+          </div>
+          <ThemeToggle />
         </div>
 
         <div className="relative max-w-sm">
@@ -78,12 +91,15 @@ export default function LoginPage() {
       {/* Painel de formulário */}
       <div className="flex items-center justify-center p-6">
         <div className="w-full max-w-sm">
-          <div className="mb-8 flex items-center gap-2.5 lg:hidden">
-            <PulseMark className="h-6 w-6" />
-            <span className="font-display text-base font-semibold">Uptime</span>
+          <div className="mb-8 flex items-center justify-between gap-2.5 lg:hidden">
+            <div className="flex items-center gap-2.5">
+              <PulseMark className="h-6 w-6" />
+              <span className="font-display text-base font-semibold">Uptime</span>
+            </div>
+            <ThemeToggle />
           </div>
 
-          <div className="mb-6 inline-flex rounded-md border border-border bg-panel p-1">
+          <div className="surface mb-6 inline-flex rounded-md border border-border bg-panel p-1">
             <button
               type="button"
               onClick={() => setMode("login")}

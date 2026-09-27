@@ -4,30 +4,53 @@
 
 @layer base {
   :root {
-    /* Neutrals — deep ink, not pure black */
-    --background: 216 41% 7%;
-    --foreground: 216 33% 94%;
-    --panel: 217 30% 11%;
-    --panel-hover: 217 28% 14%;
-    --card: 217 30% 11%;
-    --card-foreground: 216 33% 94%;
-    --border: 217 22% 19%;
-    --muted: 217 22% 16%;
-    --muted-foreground: 217 14% 60%;
+    /* Light theme — soft neutral canvas, indigo-violet accent */
+    --background: 220 23% 97%;
+    --foreground: 224 39% 12%;
+    --panel: 0 0% 100%;
+    --panel-hover: 220 20% 95%;
+    --card: 0 0% 100%;
+    --card-foreground: 224 39% 12%;
+    --border: 220 16% 89%;
+    --muted: 220 18% 95%;
+    --muted-foreground: 220 10% 44%;
 
     /* Brand accent — used for actions, links, focus only */
-    --primary: 222 100% 68%;
-    --primary-foreground: 222 60% 10%;
+    --primary: 245 70% 59%;
+    --primary-foreground: 0 0% 100%;
 
     /* Signal colors — semantic, tied to monitor health */
-    --signal-up: 160 74% 50%;
-    --signal-down: 356 100% 68%;
-    --signal-warn: 38 96% 62%;
+    --signal-up: 155 62% 36%;
+    --signal-down: 356 78% 50%;
+    --signal-warn: 34 92% 44%;
 
-    --destructive: 356 90% 62%;
+    --destructive: 356 78% 50%;
     --destructive-foreground: 0 0% 100%;
 
-    --radius: 0.625rem;
+    --radius: 0.75rem;
+  }
+
+  .dark {
+    /* Dark theme — deep slate, not pure black */
+    --background: 226 28% 8%;
+    --foreground: 216 28% 95%;
+    --panel: 224 24% 12%;
+    --panel-hover: 224 22% 16%;
+    --card: 224 24% 12%;
+    --card-foreground: 216 28% 95%;
+    --border: 224 18% 20%;
+    --muted: 224 18% 15%;
+    --muted-foreground: 220 12% 63%;
+
+    --primary: 245 92% 73%;
+    --primary-foreground: 245 55% 12%;
+
+    --signal-up: 155 55% 50%;
+    --signal-down: 356 90% 68%;
+    --signal-warn: 34 96% 62%;
+
+    --destructive: 356 90% 68%;
+    --destructive-foreground: 224 24% 10%;
   }
 }
 
@@ -36,6 +59,9 @@
     @apply border-border;
   }
   html {
+    color-scheme: light;
+  }
+  html.dark {
     color-scheme: dark;
   }
   body {
@@ -43,7 +69,7 @@
     font-feature-settings: "cv02", "cv03", "cv04", "cv11";
   }
   ::selection {
-    background-color: hsl(var(--primary) / 0.28);
+    background-color: hsl(var(--primary) / 0.22);
     color: hsl(var(--foreground));
   }
 }
@@ -60,20 +86,18 @@
 
   /* Subtle dot-grid, evokes a network of nodes without being a decorative gradient */
   .bg-dot-grid {
-    background-image: radial-gradient(hsl(var(--foreground) / 0.06) 1px, transparent 1px);
-    background-size: 18px 18px;
+    background-image: radial-gradient(hsl(var(--foreground) / 0.07) 1px, transparent 1px);
+    background-size: 20px 20px;
+  }
+
+  /* Soft elevation that only shows up in light mode, where flat panels read as blank */
+  .surface {
+    @apply shadow-[0_1px_2px_rgba(15,23,42,0.04),0_1px_1px_rgba(15,23,42,0.03)] dark:shadow-none;
   }
 }
 
 @layer utilities {
-  @keyframes pulse-draw {
-    0% {
-      stroke-dashoffset: 1000;
-    }
-    100% {
-      stroke-dashoffset: 0;
-    }
-  }
+  /* Gentle status-dot breathing — kept subtle, no more attention-grabbing than a live indicator needs */
   @keyframes breathe {
     0%,
     100% {
@@ -81,23 +105,19 @@
       transform: scale(1);
     }
     50% {
-      opacity: 0.55;
-      transform: scale(0.82);
+      opacity: 0.6;
+      transform: scale(0.85);
     }
   }
   @keyframes breathe-ring {
     0% {
       transform: scale(0.9);
-      opacity: 0.55;
+      opacity: 0.45;
     }
     100% {
       transform: scale(2.1);
       opacity: 0;
     }
-  }
-  .animate-pulse-line {
-    stroke-dasharray: 1000;
-    animation: pulse-draw 2.6s linear infinite;
   }
   .animate-breathe {
     animation: breathe 2.4s ease-in-out infinite;
@@ -106,10 +126,25 @@
     animation: breathe-ring 2.4s ease-out infinite;
   }
 
+  /* Smooth wave motif: a calm sine curve with a soft traveling highlight,
+     replacing the old jagged hand-drawn "lightning" line. */
+  @keyframes wave-travel {
+    0% {
+      stroke-dashoffset: 300;
+    }
+    100% {
+      stroke-dashoffset: -900;
+    }
+  }
+  .animate-wave-travel {
+    stroke-dasharray: 90 700;
+    animation: wave-travel 5.5s linear infinite;
+  }
+
   @media (prefers-reduced-motion: reduce) {
-    .animate-pulse-line,
     .animate-breathe,
-    .animate-breathe-ring {
+    .animate-breathe-ring,
+    .animate-wave-travel {
       animation: none;
     }
   }
