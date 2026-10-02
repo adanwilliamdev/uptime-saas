@@ -7,6 +7,7 @@ from app.core.config import settings
 from app.core.logging import configure_logging, get_logger
 from app.db.session import AsyncSessionLocal
 from app.models.models import Monitor
+from app.workers.broker import broker
 from app.workers.tasks import check_endpoint
 
 logger = get_logger("app.scheduler")
@@ -49,18 +50,35 @@ async def schedule_loop(tick_seconds: int | None = None) -> None:
     minutos) sem duplicar filas ou processos.
     """
     tick = tick_seconds or settings.SCHEDULER_TICK_SECONDS
+    # Fora do processo worker, o broker precisa ser inicializado explicitamente
+    # antes de enfileirar tasks com `.kiq()`.
+    await broker.startup()
     logger.info("Scheduler iniciado (tick=%ss)", tick)
-    while True:
-        try:
-            async with AsyncSessionLocal() as db:
-                due = await _due_monitors(db)
-                for monitor in due:
-                    await check_endpoint.kiq(str(monitor.id))
-                if due:
-                    logger.debug("Enfileirados %s monitor(es) nesta rodada", len(due))
-        except Exception:  # noqa: BLE001 - o scheduler nunca deve morrer por um erro pontual
-            logger.exception("Erro no loop do scheduler")
-        await asyncio.sleep(tick)
+    try:
+        while True:
+            try:
+                async with AsyncSessionLocal() as db:
+                    due = await _due_monitors(db)
+                    enqueued = 0
+                    for monitor in due:
+                        try:
+                            await check_endpoint.kiq(str(monitor.id))
+                            enqueued += 1
+                        except Exception:  # noqa: BLE001
+                            # Falha ao enfileirar (ex.: Redis fora do ar): libera o
+                            # monitor para ser tentado de novo no próximo tick, em vez
+                            # de esperar um `interval_seconds` inteiro.
+                            _last_run.pop(str(monitor.id), None)
+                            logger.exception(
+                                "Falha ao enfileirar checagem do monitor %s", monitor.id
+                            )
+                    if enqueued:
+                        logger.info("Enfileirados %s monitor(es) nesta rodada", enqueued)
+            except Exception:  # noqa: BLE001 - o scheduler nunca deve morrer por um erro pontual
+                logger.exception("Erro no loop do scheduler")
+            await asyncio.sleep(tick)
+    finally:
+        await broker.shutdown()
 
 
 if __name__ == "__main__":

@@ -55,6 +55,15 @@ async def _check_endpoint_impl(monitor_id: str, db) -> None:
 
     status_code, latency, is_up, error_msg = await _perform_http_check(monitor)
 
+    logger.info(
+        "Checagem do monitor %s: %s (status=%s, %.0fms)",
+        monitor.name,
+        "up" if is_up else "down",
+        status_code,
+        latency,
+        extra={"monitor_id": str(monitor.id), "monitor_name": monitor.name},
+    )
+
     CHECKS_TOTAL.labels(result="up" if is_up else "down").inc()
     CHECK_DURATION_SECONDS.observe(latency / 1000)
 

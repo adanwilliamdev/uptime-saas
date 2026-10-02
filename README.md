@@ -97,7 +97,7 @@ O sistema utiliza uma arquitetura assíncrona baseada em **FastAPI, PostgreSQL, 
 
 ### Fluxo de monitoramento
 
-O scheduler verifica os monitores ativos a cada **10 segundos** e coloca uma task `check_endpoint` na fila.
+O scheduler verifica os monitores ativos a cada **5 segundos** (tick configurável), respeitando o intervalo de cada monitor, e coloca uma task `check_endpoint` na fila.
 
 O worker do Taskiq:
 
@@ -536,3 +536,13 @@ A suíte de testes automatizados (`pytest` + `httpx.AsyncClient`) cobre autentic
 ## 📄 Licença
 
 Este projeto está disponível para fins de estudo, portfólio e evolução técnica.
+
+---
+
+## 🩺 Troubleshooting: monitores presos em "Aguardando primeira checagem"
+
+O backend roda em **3 processos separados** (API, worker e scheduler). Se só a API estiver ativa, nenhuma checagem acontece.
+
+1. Confirme que os três terminais estão ativos. O scheduler deve imprimir `Scheduler iniciado (tick=5s)` e, a cada checagem, o worker imprime `Checagem do monitor ...`.
+2. Fila do Redis: `docker exec uptime_redis redis-cli llen taskiq` (crescendo = worker parado; sempre 0 = scheduler parado).
+3. Checagens gravadas: `docker exec uptime_postgres psql -U uptime -d uptime_db -c "select count(*) from ping_logs;"`
