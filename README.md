@@ -1,134 +1,226 @@
-# 🚀 Uptime SaaS (100% Java)
+# 🚀 Uptime SaaS
 
-Plataforma para **monitoramento de disponibilidade de aplicações e APIs**: cadastre endpoints HTTP, acompanhe status, latência, uptime e incidentes em tempo real.
+Plataforma SaaS para **monitoramento de disponibilidade de aplicações e APIs HTTP**, permitindo cadastrar endpoints, acompanhar status, latência, uptime e incidentes em tempo real.
 
-Backend **e** frontend escritos inteiramente em Java, sem Python, Node/TypeScript escritos à mão, Redis ou filas externas.
-
----
+Desenvolvida integralmente em **Java 21**, incluindo backend e frontend, com foco em monitoramento automatizado, detecção inteligente de falhas, segurança e observabilidade.
 
 ## ✨ Funcionalidades
 
-* 🔐 Cadastro, login (formulário na interface) e **JWT** para a API REST
-* 🌐 CRUD de monitores HTTP, cada um com seu próprio intervalo (mín. 30s), timeout e status esperado
-* 📡 Verificação automática com threads virtuais (Java 21)
-* 🧠 Detecção real de queda com **anti-flapping** (`failure_threshold` falhas consecutivas)
-* 🚨 Abertura e resolução automática de incidentes
-* 🔔 Alertas por **webhook** (Slack/Discord) e **e-mail** (SMTP opcional)
-* 📊 Histórico agregado, uptime, latência média e p95 (gráficos SVG gerados em Java)
-* ⚡ Atualização em **tempo real** na interface via Vaadin Push
-* 📈 Métricas Prometheus em `/metrics` e health check em `/health`
-* 🗄️ Migrations Flyway (escritas em Java) sobre PostgreSQL
+- 🔐 **Autenticação e segurança:** cadastro de usuários, login e autenticação JWT.
+- 🌐 **Gerenciamento de monitores:** CRUD de endpoints HTTP com configurações individuais de intervalo, timeout e status esperado.
+- 📡 **Monitoramento automatizado:** verificações periódicas utilizando threads virtuais do Java 21.
+- 🧠 **Detecção inteligente de falhas:** mecanismo anti-flapping com limite configurável de falhas consecutivas (`failure_threshold`).
+- 🚨 **Gerenciamento de incidentes:** abertura e resolução automática de incidentes.
+- 🔔 **Sistema de notificações:** alertas por webhook (Slack/Discord) e e-mail via SMTP.
+- 📊 **Histórico e indicadores:** uptime, latência média, percentil p95 e histórico de verificações.
+- ⚡ **Atualização em tempo real:** sincronização automática do dashboard utilizando Vaadin Push.
+- 📈 **Observabilidade:** métricas Prometheus em `/metrics` e verificação de saúde em `/health`.
+- 🗄️ **Persistência e versionamento:** PostgreSQL com migrations gerenciadas pelo Flyway.
 
-## 🧩 Stack
+## 🧩 Stack Tecnológica
 
 | Camada | Tecnologia |
-| --- | --- |
+|---|---|
 | Linguagem | **Java 21** |
-| Backend | **Spring Boot 3.3** (Web, Security, Data JPA, Validation, Actuator, Mail) |
-| Frontend | **Vaadin Flow 24** (UI 100% em Java) |
-| Autenticação | Spring Security: sessão para a UI, **JWT (HS256)** para `/api/**` |
-| Banco | **PostgreSQL** (H2 nos testes) + **Flyway** |
-| Agendamento | `@Scheduled` + threads virtuais |
-| Tempo real | `MonitorEvents` (eventos em memória) + Vaadin `@Push` |
-| Observabilidade | Micrometer + Prometheus |
-| Testes | JUnit 5, MockMvc, Mockito |
+| Backend | Spring Boot 3.3 |
+| Interface Web | Vaadin Flow 24 |
+| API REST | Spring Web |
+| Segurança | Spring Security, JWT (HS256), BCrypt |
+| Persistência | Spring Data JPA, Hibernate |
+| Banco de Dados | PostgreSQL |
+| Migrations | Flyway |
+| Validação | Jakarta Bean Validation |
+| Agendamento | Spring Scheduler (`@Scheduled`) |
+| Concorrência | Java Virtual Threads |
+| Comunicação em tempo real | Vaadin Push |
+| Gráficos | SVG gerado em Java |
+| Monitoramento | Micrometer, Prometheus |
+| E-mail | Spring Mail / SMTP |
+| Testes | JUnit 5, Mockito, MockMvc |
+| Infraestrutura | Docker, Docker Compose |
+| Build | Maven |
 
-### Mapa da conversão
-
-| Antes | Agora |
-| --- | --- |
-| FastAPI + Pydantic | Spring Web + Bean Validation (records) |
-| SQLAlchemy + Alembic | Spring Data JPA + Flyway (`db.migration.V1__Initial_schema`) |
-| python-jose / passlib | Spring Security OAuth2 Resource Server (Nimbus) / BCrypt |
-| Taskiq + Redis (fila) | `MonitorScheduler` + `MonitorCheckRunner` (threads virtuais) |
-| Redis Pub/Sub + WebSocket | `MonitorEvents` + Vaadin Push |
-| prometheus-client | Micrometer (`/metrics`) |
-| Next.js, React, Tailwind, Recharts | Vaadin Flow + gráficos SVG em `SvgCharts` |
-| pytest + respx | JUnit 5 + Mockito |
-
-## 🏗️ Estrutura
+## 🏗️ Arquitetura do Projeto
 
 ```text
 src/main/java
-├── db/migration/V1__Initial_schema.java   # esquema do banco (Flyway em Java)
-└── com/uptime
+├── db/migration/
+│   └── V1__Initial_schema.java
+│
+└── com/uptime/
     ├── UptimeApplication.java
-    ├── config/      # segurança (UI + API), JWT, propriedades
-    ├── domain/      # entidades JPA: AppUser, Monitor, PingLog, Incident
-    ├── repository/  # Spring Data
-    ├── dto/         # contratos da API REST (records)
-    ├── service/     # regras: CheckRecorder, MonitorCheckRunner, MonitorScheduler, notificações...
-    ├── api/         # controllers REST /api/v1
-    └── ui/          # telas Vaadin: Login, Registro, Dashboard, SvgCharts
+    │
+    ├── config/
+    │   ├── SecurityConfig
+    │   ├── JwtConfig
+    │   └── ApplicationProperties
+    │
+    ├── domain/
+    │   ├── AppUser
+    │   ├── Monitor
+    │   ├── PingLog
+    │   └── Incident
+    │
+    ├── repository/
+    │   └── Spring Data Repositories
+    │
+    ├── dto/
+    │   └── API Contracts (Java Records)
+    │
+    ├── service/
+    │   ├── CheckRecorder
+    │   ├── MonitorCheckRunner
+    │   ├── MonitorScheduler
+    │   └── Notification Services
+    │
+    ├── api/
+    │   └── REST Controllers
+    │
+    └── ui/
+        ├── LoginView
+        ├── RegisterView
+        ├── DashboardView
+        └── SvgCharts
 ```
 
-## ▶️ Como executar
+## ⚙️ Como executar
 
-**Requisitos:** JDK 21+, Maven 3.9+ e Docker (para o PostgreSQL).
+### Pré-requisitos
+
+- JDK 21 ou superior
+- Maven 3.9+
+- Docker e Docker Compose
+
+### 1. Iniciar o banco de dados
 
 ```bash
-# 1) Banco de dados
 docker compose -f infra/docker-compose.yml up -d db
+```
 
-# 2) Aplicação (modo desenvolvimento)
+### 2. Executar a aplicação
+
+```bash
 mvn spring-boot:run
 ```
 
-Abra <http://localhost:8080>, crie uma conta e cadastre seu primeiro monitor.
+### 3. Acessar o sistema
 
-> O plugin do Vaadin baixa e gerencia sozinho as ferramentas internas de build do frontend na primeira execução (pode levar alguns minutos). Você não escreve nenhum arquivo JS/TS.
+Abra no navegador:
 
-### Produção
+**http://localhost:8080**
+
+Crie sua conta e cadastre o primeiro endpoint para iniciar o monitoramento.
+
+### Build de produção
 
 ```bash
 mvn -Pproduction clean package
+```
+
+Executar o JAR:
+
+```bash
 java -jar target/uptime-saas-2.0.0.jar
 ```
 
-Ou tudo em contêiner: `docker compose -f infra/docker-compose.yml --profile app up --build`.
+### Executar com Docker
 
-### Testes
+```bash
+docker compose -f infra/docker-compose.yml --profile app up --build
+```
+
+### Executar testes
 
 ```bash
 mvn test
 ```
 
-## ⚙️ Configuração (variáveis de ambiente)
+## 🔧 Configuração
+
+A aplicação utiliza variáveis de ambiente para configuração:
 
 | Variável | Padrão | Descrição |
-| --- | --- | --- |
-| `DATABASE_URL` | `jdbc:postgresql://127.0.0.1:5433/uptime_db` | URL JDBC |
-| `DATABASE_USER` / `DATABASE_PASSWORD` | `uptime` / `uptime_secret` | Credenciais |
-| `SECRET_KEY` | (valor de desenvolvimento) | Chave do JWT, **mín. 32 caracteres. Troque em produção** |
+|---|---|---|
+| `DATABASE_URL` | `jdbc:postgresql://127.0.0.1:5433/uptime_db` | URL de conexão JDBC |
+| `DATABASE_USER` | `uptime` | Usuário do banco |
+| `DATABASE_PASSWORD` | `uptime_secret` | Senha do banco |
+| `SECRET_KEY` | Valor de desenvolvimento | Chave de assinatura JWT (mínimo 32 caracteres) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Validade do token |
-| `SCHEDULER_TICK_SECONDS` | `5` | Granularidade com que o scheduler verifica monitores vencidos |
-| `NOTIFY_HTTP_TIMEOUT_SECONDS` | `5` | Timeout dos webhooks |
-| `SMTP_FROM` | `uptime-saas@localhost` | Remetente dos alertas |
-| `SPRING_MAIL_HOST`, `SPRING_MAIL_PORT`, `SPRING_MAIL_USERNAME`, `SPRING_MAIL_PASSWORD` | — | SMTP (sem host, o e-mail é ignorado) |
-| `PORT` | `8080` | Porta HTTP |
+| `SCHEDULER_TICK_SECONDS` | `5` | Intervalo de execução do scheduler |
+| `NOTIFY_HTTP_TIMEOUT_SECONDS` | `5` | Timeout das notificações HTTP |
+| `SMTP_FROM` | `uptime-saas@localhost` | Endereço remetente |
+| `SPRING_MAIL_HOST` | — | Servidor SMTP |
+| `SPRING_MAIL_PORT` | — | Porta SMTP |
+| `SPRING_MAIL_USERNAME` | — | Usuário SMTP |
+| `SPRING_MAIL_PASSWORD` | — | Senha SMTP |
+| `PORT` | `8080` | Porta HTTP da aplicação |
+
+> **Segurança:** configure uma chave JWT forte e exclusiva em ambientes de produção. Nunca utilize credenciais padrão em ambientes públicos.
 
 ## 🔌 API REST
 
-Autenticação: `POST /api/v1/auth/login` retorna `access_token`; envie `Authorization: Bearer <token>`.
+A aplicação disponibiliza endpoints REST versionados em `/api/v1`.
 
-| Método | Rota | Descrição |
-| --- | --- | --- |
-| POST | `/api/v1/auth/register` | Criar conta |
-| POST | `/api/v1/auth/login` | Obter token |
-| GET | `/api/v1/auth/me` | Usuário atual |
-| GET/POST | `/api/v1/monitors` | Listar / criar monitores |
-| PATCH/DELETE | `/api/v1/monitors/{id}` | Atualizar (parcial) / remover |
-| GET | `/api/v1/monitors/{id}/logs?hours=24&limit=500` | Checagens recentes |
-| GET | `/api/v1/monitors/{id}/uptime?days=7` | Uptime e latência média |
-| GET | `/api/v1/monitors/{id}/history?hours=24&bucket_minutes=60` | Série agregada (gráficos) |
-| GET | `/api/v1/monitors/{id}/incidents?limit=50` | Incidentes |
-| GET | `/health`, `/metrics` | Saúde e métricas Prometheus |
+### Autenticação
 
-Erros seguem o formato `{"detail": "..."}`. No `PATCH`, campos ausentes são ignorados; envie `""` em `notify_webhook_url`/`notify_email` para removê-los.
+| Método | Endpoint | Descrição |
+|---|---|---|
+| POST | `/api/v1/auth/register` | Cadastro de usuário |
+| POST | `/api/v1/auth/login` | Autenticação e geração de token |
+| GET | `/api/v1/auth/me` | Consultar usuário autenticado |
 
-## 🧠 Como funciona a detecção de queda
+### Monitores
 
-1. O scheduler roda a cada tick e dispara os monitores cujo intervalo individual venceu.
-2. A checagem HTTP é feita fora de transação; o resultado é gravado em `CheckRecorder` (transacional).
-3. O monitor só vira **down** após `failure_threshold` falhas seguidas (abre incidente + alerta); volta a **up** no primeiro sucesso (resolve incidente + alerta).
-4. Eventos são publicados e as telas abertas atualizam em tempo real.
+| Método | Endpoint | Descrição |
+|---|---|---|
+| GET | `/api/v1/monitors` | Listar monitores |
+| POST | `/api/v1/monitors` | Criar monitor |
+| PATCH | `/api/v1/monitors/{id}` | Atualizar configurações |
+| DELETE | `/api/v1/monitors/{id}` | Remover monitor |
+
+### Histórico e incidentes
+
+| Método | Endpoint | Descrição |
+|---|---|---|
+| GET | `/api/v1/monitors/{id}/logs` | Consultar verificações recentes |
+| GET | `/api/v1/monitors/{id}/uptime` | Consultar disponibilidade e latência |
+| GET | `/api/v1/monitors/{id}/history` | Consultar histórico agregado |
+| GET | `/api/v1/monitors/{id}/incidents` | Consultar incidentes |
+
+### Observabilidade
+
+| Endpoint | Descrição |
+|---|---|
+| `/health` | Verificação de saúde da aplicação |
+| `/metrics` | Métricas para Prometheus |
+
+**Autenticação da API:**
+
+O login retorna um `access_token`, utilizado nas requisições protegidas:
+
+```http
+Authorization: Bearer <access_token>
+```
+
+## 🧠 Detecção e gerenciamento de incidentes
+
+O mecanismo de monitoramento utiliza verificações automatizadas e um sistema de tolerância a falhas para evitar notificações causadas por instabilidades momentâneas.
+
+**Fluxo de monitoramento:**
+
+1. O scheduler identifica os monitores cujo intervalo individual de execução venceu.
+2. O `MonitorCheckRunner` executa a requisição HTTP utilizando threads virtuais.
+3. O resultado da verificação é persistido pelo `CheckRecorder`, dentro de uma transação.
+4. O monitor é considerado indisponível somente após atingir o limite configurado de falhas consecutivas (`failure_threshold`).
+5. Ao confirmar uma queda, o sistema abre automaticamente um incidente e dispara as notificações configuradas.
+6. Quando uma nova verificação retorna sucesso, o monitor volta ao estado operacional e o incidente é resolvido automaticamente.
+7. Os eventos são publicados para atualizar os dashboards conectados em tempo real.
+
+## 📊 Indicadores de monitoramento
+
+O sistema acompanha indicadores importantes para análise de disponibilidade e desempenho:
+
+- **Uptime:** percentual de disponibilidade de cada endpoint.
+- **Latência média:** tempo médio de resposta das verificações.
+- **P95:** percentil 95 da latência.
+- **Status HTTP:** comparação entre o código recebido
