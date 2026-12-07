@@ -1,0 +1,19 @@
+target/
+.idea/
+*.iml
+.vscode/
+.classpath
+.project
+.settings/
+.env
+# Gerados pelo Vaadin
+node_modules/
+package.json
+package-lock.json
+vite.config.ts
+vite.generated.ts
+tsconfig.json
+types.d.ts
+frontend/generated/
+src/main/bundles/
+src/main/frontend/generated/

@@ -1,38 +1,38 @@
-version: "3.9"
-
 services:
-  postgres:
+  db:
     image: postgres:16-alpine
-    container_name: uptime_postgres
+    container_name: uptime-db
     restart: unless-stopped
     environment:
       POSTGRES_USER: uptime
       POSTGRES_PASSWORD: uptime_secret
       POSTGRES_DB: uptime_db
     ports:
-      - "127.0.0.1:5433:5432"
+      - "5433:5432"
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - uptime-pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U uptime -d uptime_db"]
       interval: 5s
-      timeout: 5s
-      retries: 5
-
-  redis:
-    image: redis:7-alpine
-    container_name: uptime_redis
-    restart: unless-stopped
-    ports:
-      - "127.0.0.1:6379:6379"
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
       timeout: 3s
-      retries: 5
+      retries: 10
+
+  app:
+    build:
+      context: ..
+    container_name: uptime-app
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: jdbc:postgresql://db:5432/uptime_db
+      DATABASE_USER: uptime
+      DATABASE_PASSWORD: uptime_secret
+      SECRET_KEY: troque-esta-chave-por-uma-com-32-caracteres-ou-mais
+    ports:
+      - "8080:8080"
+    profiles: ["app"]
 
 volumes:
-  postgres_data:
-  redis_data:
+  uptime-pgdata:
