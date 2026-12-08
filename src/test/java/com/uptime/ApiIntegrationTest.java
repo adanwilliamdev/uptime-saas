@@ -176,4 +176,47 @@ class ApiIntegrationTest extends IntegrationTestBase {
         mvc.perform(get("/api/v1/monitors/" + id + "/history?hours=0").header("Authorization", "Bearer " + token))
                 .andExpect(status().isUnprocessableEntity());
     }
+
+    @Test
+    void urlDeRedeInternaRetorna422() throws Exception {
+        String token = registerAndLogin();
+        for (String url : new String[] {"http://localhost:8080/x", "http://169.254.169.254/latest", "http://10.0.0.1/"}) {
+            mvc.perform(post("/api/v1/monitors").header("Authorization", "Bearer " + token)
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"name\":\"ssrf\",\"url\":\"" + url + "\"}"))
+                    .andExpect(status().isUnprocessableEntity());
+        }
+        mvc.perform(post("/api/v1/monitors").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"ok\",\"url\":\"https://example.com\","
+                                + "\"notify_webhook_url\":\"http://127.0.0.1:9000/hook\"}"))
+                .andExpect(status().isUnprocessableEntity());
+    }
+
+    @Test
+    void limiteDeMonitoresPorUsuario() throws Exception {
+        String token = registerAndLogin();
+        for (int i = 0; i < 3; i++) {
+            createMonitor(token, "m" + i);
+        }
+        mvc.perform(post("/api/v1/monitors").header("Authorization", "Bearer " + token)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"extra\",\"url\":\"https://example.com/health\"}"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
+    void loginBloqueadoAposVariasFalhas() throws Exception {
+        String email = uniqueEmail();
+        register(email);
+        for (int i = 0; i < 5; i++) {
+            mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"email\":\"" + email + "\",\"password\":\"senha-errada-123\"}"))
+                    .andExpect(status().isUnauthorized());
+        }
+        // mesmo com a senha correta, fica bloqueado temporariamente
+        mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"password\":\"supersecret123\"}"))
+                .andExpect(status().isTooManyRequests());
+    }
 }
