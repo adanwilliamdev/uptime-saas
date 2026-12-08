@@ -32,10 +32,15 @@ public class NotificationService {
     private final UptimeMetrics metrics;
     private final ObjectMapper mapper;
     private final ObjectProvider<JavaMailSender> mailSender;
-    private final HttpClient client = HttpClient.newHttpClient();
+    private final UrlGuard guard;
+    private final HttpClient client = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NEVER)
+            .connectTimeout(Duration.ofSeconds(10))
+            .build();
 
     public NotificationService(UptimeProperties props, UptimeMetrics metrics, ObjectMapper mapper,
-                               ObjectProvider<JavaMailSender> mailSender) {
+                               ObjectProvider<JavaMailSender> mailSender, UrlGuard guard) {
+        this.guard = guard;
         this.props = props;
         this.metrics = metrics;
         this.mapper = mapper;
@@ -66,7 +71,9 @@ public class NotificationService {
             String json = mapper.writeValueAsString(Map.of(
                     "text", message, "content", message,
                     "event", event.name().toLowerCase(), "monitor", name));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(webhookUrl))
+            URI target = URI.create(webhookUrl);
+            guard.assertAllowed(target);
+            HttpRequest request = HttpRequest.newBuilder(target)
                     .timeout(Duration.ofSeconds(props.notifications().httpTimeoutSeconds()))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json))
