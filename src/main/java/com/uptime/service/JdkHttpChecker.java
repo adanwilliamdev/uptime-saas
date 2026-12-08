@@ -5,14 +5,15 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpTimeoutException;
 import java.time.Duration;
 
 import org.springframework.stereotype.Component;
 
 /**
- * Checagem HTTP via JDK. Os redirecionamentos são seguidos manualmente (até {@value #MAX_REDIRECTS})
- * para que cada destino passe pela proteção contra SSRF. Se o status esperado for um 3xx, ele é
- * respeitado e o redirecionamento não é seguido.
+ * Checagem HTTP com proteção SSRF: os redirects são seguidos manualmente para que cada
+ * destino (inclusive o de cada redirecionamento) seja validado pelo {@link UrlGuard}.
+ * O timeout configurado vale para a checagem inteira, somando todos os saltos.
  */
 @Component
 public class JdkHttpChecker implements HttpChecker {
@@ -22,7 +23,7 @@ public class JdkHttpChecker implements HttpChecker {
     private final UrlGuard guard;
     private final HttpClient client = HttpClient.newBuilder()
             .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(30))
+            .connectTimeout(Duration.ofSeconds(10))
             .build();
 
     public JdkHttpChecker(UrlGuard guard) {
@@ -32,29 +33,35 @@ public class JdkHttpChecker implements HttpChecker {
     @Override
     public CheckResult check(String url, int timeoutSeconds, int expectedStatusCode) {
         long start = System.nanoTime();
+        long deadline = start + timeoutSeconds * 1_000_000_000L;
         try {
-            URI target = URI.create(url);
+            URI uri = URI.create(url);
             for (int hop = 0; ; hop++) {
-                guard.assertAllowed(target);
-                HttpRequest request = HttpRequest.newBuilder(target)
-                        .timeout(Duration.ofSeconds(timeoutSeconds))
+                guard.checkResolved(uri);
+                long remaining = deadline - System.nanoTime();
+                if (remaining <= 0) {
+                    throw new HttpTimeoutException("request timed out");
+                }
+                HttpRequest request = HttpRequest.newBuilder(uri)
+                        .timeout(Duration.ofNanos(remaining))
                         .header("User-Agent", "Uptime-SaaS/2.0")
                         .GET()
                         .build();
                 HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
                 int status = response.statusCode();
-
-                boolean redirect = status >= 300 && status < 400 && status != expectedStatusCode;
                 String location = response.headers().firstValue("Location").orElse(null);
-                if (!redirect || location == null) {
-                    return new CheckResult(status, elapsedMs(start), status == expectedStatusCode, null);
+                if (isRedirect(status) && location != null) {
+                    if (hop >= MAX_REDIRECTS) {
+                        return new CheckResult(status, elapsedMs(start), false,
+                                "Redirecionamentos demais (máx. " + MAX_REDIRECTS + ")");
+                    }
+                    uri = uri.resolve(location);
+                    continue;
                 }
-                if (hop >= MAX_REDIRECTS) {
-                    return new CheckResult(status, elapsedMs(start), false,
-                            "Redirecionamentos demais (máx. " + MAX_REDIRECTS + ")");
-                }
-                target = target.resolve(location);
+                return new CheckResult(status, elapsedMs(start), status == expectedStatusCode, null);
             }
+        } catch (UnsafeUrlException e) {
+            return new CheckResult(null, elapsedMs(start), false, "Destino bloqueado: " + e.getMessage());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             return new CheckResult(null, elapsedMs(start), false, "InterruptedException: checagem interrompida");
@@ -62,6 +69,10 @@ public class JdkHttpChecker implements HttpChecker {
             return new CheckResult(null, elapsedMs(start), false,
                     e.getClass().getSimpleName() + ": " + String.valueOf(e.getMessage()));
         }
+    }
+
+    private static boolean isRedirect(int status) {
+        return status == 301 || status == 302 || status == 303 || status == 307 || status == 308;
     }
 
     private static double elapsedMs(long startNanos) {
