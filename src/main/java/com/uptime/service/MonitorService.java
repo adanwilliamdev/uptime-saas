@@ -4,6 +4,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.TreeMap;
@@ -34,17 +35,30 @@ public class MonitorService {
     private final MonitorRepository monitors;
     private final PingLogRepository pingLogs;
     private final IncidentRepository incidents;
-
     private final UrlGuard guard;
     private final UptimeProperties props;
 
     public MonitorService(MonitorRepository monitors, PingLogRepository pingLogs, IncidentRepository incidents,
                           UrlGuard guard, UptimeProperties props) {
-        this.guard = guard;
-        this.props = props;
         this.monitors = monitors;
         this.pingLogs = pingLogs;
         this.incidents = incidents;
+        this.guard = guard;
+        this.props = props;
+    }
+
+    /** Rejeita URLs de monitor/webhook que apontem para a rede interna (SSRF). */
+    private void validateTargets(String url, String webhookUrl) {
+        try {
+            if (url != null) {
+                guard.checkSyntax(url);
+            }
+            if (webhookUrl != null && !webhookUrl.isBlank()) {
+                guard.checkSyntax(webhookUrl);
+            }
+        } catch (UnsafeUrlException e) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
+        }
     }
 
     private Monitor owned(UUID userId, UUID monitorId) {
@@ -56,17 +70,6 @@ public class MonitorService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
-    private void validateTarget(String url) {
-        if (url == null || url.isBlank()) {
-            return;
-        }
-        try {
-            guard.validateConfigured(url);
-        } catch (IllegalArgumentException e) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
-        }
-    }
-
     @Transactional(readOnly = true)
     public List<MonitorResponse> list(UUID userId) {
         return monitors.findByUserIdOrderByCreatedAtDesc(userId).stream().map(MonitorResponse::from).toList();
@@ -76,11 +79,9 @@ public class MonitorService {
     public MonitorResponse create(UUID userId, MonitorRequest r) {
         int max = props.limits().maxMonitorsPerUser();
         if (max > 0 && monitors.countByUserId(userId) >= max) {
-            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
-                    "Limite de " + max + " monitores por conta atingido");
+            throw new ApiException(HttpStatus.FORBIDDEN, "Limite de " + max + " monitores por conta atingido");
         }
-        validateTarget(r.url());
-        validateTarget(r.notifyWebhookUrl());
+        validateTargets(r.url(), r.notifyWebhookUrl());
         Monitor m = new Monitor(userId, r.name().trim(), r.url().trim());
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
         if (r.timeoutSeconds() != null) m.setTimeoutSeconds(r.timeoutSeconds());
@@ -95,8 +96,7 @@ public class MonitorService {
     @Transactional
     public MonitorResponse update(UUID userId, UUID monitorId, MonitorUpdateRequest r) {
         Monitor m = owned(userId, monitorId);
-        validateTarget(r.url());
-        validateTarget(r.notifyWebhookUrl());
+        validateTargets(r.url(), r.notifyWebhookUrl());
         if (r.name() != null) m.setName(r.name().trim());
         if (r.url() != null) m.setUrl(r.url().trim());
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
@@ -163,8 +163,9 @@ public class MonitorService {
             double avg = latencies.isEmpty() ? 0.0 : latencies.stream().mapToDouble(Double::doubleValue).sum() / latencies.size();
             double p95 = 0.0;
             if (!latencies.isEmpty()) {
-                int idx = (int) Math.ceil(latencies.size() * 0.95) - 1; // nearest-rank
-                p95 = latencies.get(Math.max(0, Math.min(idx, latencies.size() - 1)));
+                int idx = (int) (latencies.size() * 0.95) - 1;
+                if (idx < 0) idx += latencies.size();
+                p95 = latencies.get(Math.max(0, idx));
             }
             Instant bucketStart = since.plusMillis(e.getKey() * bucketMillis);
             result.add(new HistoryBucket(bucketStart, total, upCount,
@@ -178,6 +179,32 @@ public class MonitorService {
         owned(userId, monitorId);
         return incidents.findByMonitorIdOrderByStartedAtDesc(monitorId, PageRequest.of(0, limit))
                 .stream().map(IncidentResponse::from).toList();
+    }
+
+    /**
+     * Uptime de todos os monitores do usuário em uma única consulta agregada (evita N+1 no dashboard).
+     * Monitores sem checagens na janela aparecem com zeros.
+     */
+    @Transactional(readOnly = true)
+    public Map<UUID, UptimeResponse> uptimeByMonitor(UUID userId, int days) {
+        List<UUID> ids = monitors.findIdsByUserId(userId);
+        Map<UUID, UptimeResponse> result = new HashMap<>();
+        if (ids.isEmpty()) {
+            return result;
+        }
+        Instant since = Instant.now().minus(Duration.ofDays(days));
+        for (Object[] row : pingLogs.summarize(ids, since)) {
+            UUID id = (UUID) row[0];
+            long total = ((Number) row[1]).longValue();
+            long up = row[2] == null ? 0 : ((Number) row[2]).longValue();
+            double avg = row[3] == null ? 0.0 : ((Number) row[3]).doubleValue();
+            double pct = total > 0 ? (double) up / total * 100.0 : 0.0;
+            result.put(id, new UptimeResponse(id.toString(), days, total, up, round(pct, 3), round(avg, 2)));
+        }
+        for (UUID id : ids) {
+            result.computeIfAbsent(id, k -> new UptimeResponse(k.toString(), days, 0, 0, 0.0, 0.0));
+        }
+        return result;
     }
 
     private static double round(double v, int places) {
