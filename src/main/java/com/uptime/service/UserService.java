@@ -18,18 +18,14 @@ public class UserService {
     private final UserRepository users;
     private final PasswordEncoder encoder;
     private final TokenService tokens;
-
-    private final LoginAttemptLimiter limiter;
-    /** Hash descartável: iguala o tempo de resposta quando o e-mail não existe (evita enumeração por timing). */
-    private final String dummyHash;
+    private final LoginAttemptService attempts;
 
     public UserService(UserRepository users, PasswordEncoder encoder, TokenService tokens,
-                       LoginAttemptLimiter limiter) {
-        this.limiter = limiter;
-        this.dummyHash = encoder.encode(UUID.randomUUID().toString());
+                       LoginAttemptService attempts) {
         this.users = users;
         this.encoder = encoder;
         this.tokens = tokens;
+        this.attempts = attempts;
     }
 
     public static String normalize(String email) {
@@ -51,17 +47,16 @@ public class UserService {
     /** Valida as credenciais e devolve um token JWT. */
     public String authenticate(String email, String rawPassword) {
         String key = normalize(email);
-        if (limiter.isBlocked(key)) {
+        if (attempts.isBlocked(key)) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
-                    "Muitas tentativas de login. Tente novamente mais tarde.");
+                    "Muitas tentativas de login. Tente novamente em alguns minutos.");
         }
         AppUser user = users.findByEmail(key).orElse(null);
-        boolean ok = encoder.matches(rawPassword, user == null ? dummyHash : user.getHashedPassword());
-        if (user == null || !ok) {
-            limiter.recordFailure(key);
+        if (user == null || !encoder.matches(rawPassword, user.getHashedPassword())) {
+            attempts.recordFailure(key);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Credenciais inválidas");
         }
-        limiter.reset(key);
+        attempts.recordSuccess(key);
         return tokens.createAccessToken(user.getId());
     }
 
