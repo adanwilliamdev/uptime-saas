@@ -1,12 +1,18 @@
 package com.uptime.ui;
 
+import java.time.DateTimeException;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 import com.uptime.domain.AppUser;
@@ -14,6 +20,7 @@ import com.uptime.dto.HistoryBucket;
 import com.uptime.dto.IncidentResponse;
 import com.uptime.dto.MonitorHistory;
 import com.uptime.dto.MonitorRequest;
+import com.uptime.dto.MonitorUpdateRequest;
 import com.uptime.dto.MonitorResponse;
 import com.uptime.dto.PingLogResponse;
 import com.uptime.dto.UptimeResponse;
@@ -31,6 +38,7 @@ import com.vaadin.flow.component.button.Button;
 import com.vaadin.flow.component.button.ButtonVariant;
 import com.vaadin.flow.component.confirmdialog.ConfirmDialog;
 import com.vaadin.flow.component.details.Details;
+import com.vaadin.flow.component.dialog.Dialog;
 import com.vaadin.flow.component.formlayout.FormLayout;
 import com.vaadin.flow.component.html.Div;
 import com.vaadin.flow.component.html.H2;
@@ -61,10 +69,10 @@ import jakarta.validation.Validator;
 @PermitAll
 public class DashboardView extends VerticalLayout {
 
-    private static final DateTimeFormatter DATE_TIME = DateTimeFormatter.ofPattern("dd/MM HH:mm")
-            .withZone(ZoneId.systemDefault());
-    private static final DateTimeFormatter HOUR = DateTimeFormatter.ofPattern("HH:mm")
-            .withZone(ZoneId.systemDefault());
+    /** Pontos do sparkline por monitor (o gráfico tem ~112px; centenas de pontos só custam consultas). */
+    private static final int SPARK_POINTS = 60;
+    /** Atualizações por eventos de checagem são agrupadas nesta janela (evita refazer a tela a cada ping). */
+    private static final long REFRESH_COALESCE_MS = 2_000;
 
     private static final String MUTED = "var(--lumo-secondary-text-color)";
 
@@ -72,6 +80,10 @@ public class DashboardView extends VerticalLayout {
     private final MonitorEvents events;
     private final Validator validator;
     private final AppUser user;
+
+    // fuso do navegador (detectado ao anexar); até lá, o do servidor
+    private DateTimeFormatter dateTime = DateTimeFormatter.ofPattern("dd/MM HH:mm").withZone(ZoneId.systemDefault());
+    private DateTimeFormatter hour = DateTimeFormatter.ofPattern("HH:mm").withZone(ZoneId.systemDefault());
 
     private final Set<UUID> expanded = new HashSet<>();
     private final AtomicBoolean refreshQueued = new AtomicBoolean(false);
@@ -84,9 +96,12 @@ public class DashboardView extends VerticalLayout {
     private final TextField urlField = new TextField("URL");
     private final IntegerField intervalField = new IntegerField("Intervalo (s)");
     private final IntegerField thresholdField = new IntegerField("Falhas até declarar offline");
+    private final IntegerField timeoutField = new IntegerField("Timeout (s)");
+    private final IntegerField statusField = new IntegerField("Status HTTP esperado");
     private final TextField webhookField = new TextField("Webhook (Slack/Discord)");
     private final EmailField emailField = new EmailField("E-mail para alertas");
 
+    private Button newMonitorButton;
     private Runnable unsubscribe = () -> { };
     private Registration pollRegistration;
 
@@ -122,14 +137,9 @@ public class DashboardView extends VerticalLayout {
         HorizontalLayout brand = new HorizontalLayout(new Html("<div>" + SvgCharts.pulseMark(28) + "</div>"), brandName);
         brand.setAlignItems(FlexComponent.Alignment.CENTER);
 
-        Button newMonitor = new Button("Novo monitor", new Icon(VaadinIcon.PLUS));
-        newMonitor.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
-        newMonitor.addClickListener(e -> {
-            boolean show = !formCard.isVisible();
-            formCard.setVisible(show);
-            newMonitor.setText(show ? "Fechar" : "Novo monitor");
-            newMonitor.setIcon(new Icon(show ? VaadinIcon.CLOSE_SMALL : VaadinIcon.PLUS));
-        });
+        newMonitorButton = new Button("Novo monitor", new Icon(VaadinIcon.PLUS));
+        newMonitorButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
+        newMonitorButton.addClickListener(e -> showForm(!formCard.isVisible()));
 
         Button logout = new Button("Sair", new Icon(VaadinIcon.SIGN_OUT));
         logout.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
@@ -147,8 +157,14 @@ public class DashboardView extends VerticalLayout {
             }
         });
 
-        header.add(brand, new HorizontalLayout(newMonitor, logout, theme));
+        header.add(brand, new HorizontalLayout(newMonitorButton, logout, theme));
         return header;
+    }
+
+    private void showForm(boolean show) {
+        formCard.setVisible(show);
+        newMonitorButton.setText(show ? "Fechar" : "Novo monitor");
+        newMonitorButton.setIcon(new Icon(show ? VaadinIcon.CLOSE_SMALL : VaadinIcon.PLUS));
     }
 
     private void buildForm() {
@@ -166,10 +182,17 @@ public class DashboardView extends VerticalLayout {
         thresholdField.setMax(10);
         thresholdField.setStepButtonsVisible(true);
         thresholdField.setHelperText("Evita falso positivo por uma falha isolada (flapping).");
+        timeoutField.setValue(5);
+        timeoutField.setMin(1);
+        timeoutField.setMax(60);
+        timeoutField.setStepButtonsVisible(true);
+        statusField.setValue(200);
+        statusField.setMin(100);
+        statusField.setMax(599);
         webhookField.setPlaceholder("https://hooks.slack.com/...");
         emailField.setPlaceholder("time@empresa.com");
 
-        FormLayout advancedForm = new FormLayout(thresholdField, webhookField, emailField);
+        FormLayout advancedForm = new FormLayout(thresholdField, timeoutField, statusField, webhookField, emailField);
         advancedForm.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1),
                 new FormLayout.ResponsiveStep("600px", 3));
         Details advanced = new Details("Opções avançadas (sensibilidade e notificações)", advancedForm);
@@ -196,8 +219,8 @@ public class DashboardView extends VerticalLayout {
                 nameField.getValue().trim(),
                 urlField.getValue().trim(),
                 intervalField.getValue(),
-                null,
-                null,
+                timeoutField.getValue(),
+                statusField.getValue(),
                 null,
                 thresholdField.getValue(),
                 blankToNull(webhookField.getValue()),
@@ -221,8 +244,84 @@ public class DashboardView extends VerticalLayout {
         emailField.clear();
         intervalField.setValue(60);
         thresholdField.setValue(2);
-        formCard.setVisible(false);
+        timeoutField.setValue(5);
+        statusField.setValue(200);
+        showForm(false);
         refresh();
+    }
+
+    private void toggleActive(MonitorResponse m) {
+        try {
+            monitorService.update(user.getId(), m.id(),
+                    new MonitorUpdateRequest(null, null, null, null, null, !m.isActive(), null, null, null));
+            toast(m.isActive() ? "Monitor pausado" : "Monitor retomado", NotificationVariant.LUMO_SUCCESS);
+        } catch (ApiException e) {
+            toast(e.getMessage(), NotificationVariant.LUMO_ERROR);
+        }
+        refresh();
+    }
+
+    private static IntegerField intField(String label, int value, int min, int max) {
+        IntegerField f = new IntegerField(label);
+        f.setMin(min);
+        f.setMax(max);
+        f.setStepButtonsVisible(true);
+        f.setValue(value);
+        return f;
+    }
+
+    private void openEditDialog(MonitorResponse m) {
+        Dialog dialog = new Dialog();
+        dialog.setHeaderTitle("Editar monitor");
+        dialog.setWidth("560px");
+        dialog.setMaxWidth("95vw");
+
+        TextField name = new TextField("Nome");
+        name.setValue(m.name());
+        TextField url = new TextField("URL");
+        url.setValue(m.url());
+        IntegerField interval = intField("Intervalo (s)", m.intervalSeconds(), 30, 3600);
+        IntegerField timeout = intField("Timeout (s)", m.timeoutSeconds(), 1, 60);
+        IntegerField status = intField("Status HTTP esperado", m.expectedStatusCode(), 100, 599);
+        IntegerField threshold = intField("Falhas até declarar offline", m.failureThreshold(), 1, 10);
+        TextField webhook = new TextField("Webhook (Slack/Discord)");
+        webhook.setValue(m.notifyWebhookUrl() == null ? "" : m.notifyWebhookUrl());
+        EmailField email = new EmailField("E-mail para alertas");
+        email.setValue(m.notifyEmail() == null ? "" : m.notifyEmail());
+
+        FormLayout form = new FormLayout(name, url, interval, timeout, status, threshold, webhook, email);
+        form.setResponsiveSteps(new FormLayout.ResponsiveStep("0", 1), new FormLayout.ResponsiveStep("480px", 2));
+        form.setColspan(name, 2);
+        form.setColspan(url, 2);
+        form.setColspan(webhook, 2);
+        form.setColspan(email, 2);
+
+        Button save = new Button("Salvar", e -> {
+            // string vazia em webhook/e-mail remove o valor (semântica do PATCH)
+            MonitorUpdateRequest request = new MonitorUpdateRequest(name.getValue().trim(), url.getValue().trim(),
+                    interval.getValue(), timeout.getValue(), status.getValue(), null, threshold.getValue(),
+                    webhook.getValue().trim(), email.getValue().trim());
+            Set<ConstraintViolation<MonitorUpdateRequest>> violations = validator.validate(request);
+            if (!violations.isEmpty()) {
+                toast(violations.iterator().next().getMessage(), NotificationVariant.LUMO_ERROR);
+                return;
+            }
+            try {
+                monitorService.update(user.getId(), m.id(), request);
+            } catch (ApiException ex) {
+                toast(ex.getMessage(), NotificationVariant.LUMO_ERROR);
+                return;
+            }
+            dialog.close();
+            toast("Monitor atualizado", NotificationVariant.LUMO_SUCCESS);
+            refresh();
+        });
+        save.addThemeVariants(ButtonVariant.LUMO_PRIMARY);
+        Button cancel = new Button("Cancelar", e -> dialog.close());
+
+        dialog.add(form);
+        dialog.getFooter().add(cancel, save);
+        dialog.open();
     }
 
     private void deleteMonitor(MonitorResponse m) {
@@ -257,8 +356,10 @@ public class DashboardView extends VerticalLayout {
             listCard.add(emptyState());
             return;
         }
+        // uma única consulta agregada para todos os monitores (antes eram 3 por monitor)
+        Map<UUID, UptimeResponse> summaries = monitorService.uptimeByMonitor(user.getId(), 7);
         for (MonitorResponse m : monitors) {
-            listCard.add(buildRow(m));
+            listCard.add(buildRow(m, summaries.get(m.id())));
         }
     }
 
@@ -266,6 +367,7 @@ public class DashboardView extends VerticalLayout {
         long total = monitors.size();
         long down = monitors.stream().filter(m -> "down".equals(m.status())).count();
         long up = monitors.stream().filter(m -> "up".equals(m.status())).count();
+        long paused = monitors.stream().filter(m -> "paused".equals(m.status())).count();
         boolean allOk = down == 0 && total > 0;
 
         String headline = total == 0 ? "Sem monitores ainda"
@@ -280,9 +382,12 @@ public class DashboardView extends VerticalLayout {
         Div left = new Div(title, subtitle);
 
         HorizontalLayout stats = new HorizontalLayout(
-                stat("Ativos", up, SvgCharts.UP),
-                stat("Fora do ar", down, down > 0 ? SvgCharts.DOWN : "inherit"),
-                stat("Total", total, "inherit"));
+                stat("Online", up, SvgCharts.UP),
+                stat("Fora do ar", down, down > 0 ? SvgCharts.DOWN : "inherit"));
+        if (paused > 0) {
+            stats.add(stat("Pausados", paused, "inherit"));
+        }
+        stats.add(stat("Total", total, "inherit"));
         stats.setSpacing(true);
 
         HorizontalLayout content = new HorizontalLayout(left, stats);
@@ -311,7 +416,7 @@ public class DashboardView extends VerticalLayout {
         text.getStyle().set("color", MUTED);
         Button add = new Button("Novo monitor", new Icon(VaadinIcon.PLUS));
         add.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
-        add.addClickListener(e -> formCard.setVisible(true));
+        add.addClickListener(e -> showForm(true));
         VerticalLayout box = new VerticalLayout(new Html("<div style='opacity:.6'>" + SvgCharts.pulseMark(32) + "</div>"),
                 text, add);
         box.setAlignItems(FlexComponent.Alignment.CENTER);
@@ -320,10 +425,11 @@ public class DashboardView extends VerticalLayout {
 
     // ------------------------------------------------------------------ linha de monitor
 
-    private Component buildRow(MonitorResponse m) {
+    private Component buildRow(MonitorResponse m, UptimeResponse summary) {
         UUID userId = user.getId();
-        UptimeResponse uptime = monitorService.uptime(userId, m.id(), 7);
-        List<PingLogResponse> logs = monitorService.logs(userId, m.id(), 24, 500);
+        UptimeResponse uptime = summary != null ? summary
+                : new UptimeResponse(m.id().toString(), 7, 0, 0, 0.0, 0.0);
+        List<PingLogResponse> logs = monitorService.logs(userId, m.id(), 24, SPARK_POINTS);
         List<Double> latencies = new ArrayList<>();
         for (int i = logs.size() - 1; i >= 0; i--) { // logs vêm do mais recente para o mais antigo
             latencies.add(logs.get(i).responseTimeMs());
@@ -335,6 +441,8 @@ public class DashboardView extends VerticalLayout {
         dot.getStyle().set("width", "10px").set("height", "10px").set("border-radius", "50%")
                 .set("flex-shrink", "0").set("display", "inline-block").set("background", statusColor(status));
         dot.getElement().setAttribute("title", statusLabel(status));
+        dot.getElement().setAttribute("role", "img");
+        dot.getElement().setAttribute("aria-label", statusLabel(status));
 
         Span name = new Span(m.name());
         name.getStyle().set("font-weight", "500");
@@ -356,9 +464,11 @@ public class DashboardView extends VerticalLayout {
         Html spark = new Html("<div style='flex-shrink:0'>"
                 + SvgCharts.sparkline(latencies, "down".equals(status) ? SvgCharts.DOWN : SvgCharts.UP) + "</div>");
 
-        Span interval = metric(m.intervalSeconds() + "s", "56px");
-        Span latency = metric(uptime.totalChecks() > 0 ? Math.round(uptime.avgLatencyMs()) + "ms" : "—", "64px");
-        Span pct = metric(uptime.totalChecks() > 0 ? String.format("%.1f%%", uptime.uptimePercent()) : "—", "64px");
+        Span interval = metric(m.intervalSeconds() + "s", "56px", "Intervalo entre checagens");
+        Span latency = metric(uptime.totalChecks() > 0 ? Math.round(uptime.avgLatencyMs()) + "ms" : "—", "64px",
+                "Latência média (últimos 7 dias)");
+        Span pct = metric(uptime.totalChecks() > 0 ? String.format("%.1f%%", uptime.uptimePercent()) : "—", "64px",
+                "Disponibilidade (últimos 7 dias)");
 
         Button expand = new Button(new Icon(open ? VaadinIcon.ANGLE_UP : VaadinIcon.ANGLE_DOWN));
         expand.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ICON);
@@ -370,12 +480,24 @@ public class DashboardView extends VerticalLayout {
             refresh();
         });
 
+        Button pause = new Button(new Icon(m.isActive() ? VaadinIcon.PAUSE : VaadinIcon.PLAY));
+        pause.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ICON);
+        pause.setAriaLabel((m.isActive() ? "Pausar " : "Retomar ") + m.name());
+        pause.getElement().setAttribute("title", m.isActive() ? "Pausar monitoramento" : "Retomar monitoramento");
+        pause.addClickListener(e -> toggleActive(m));
+
+        Button edit = new Button(new Icon(VaadinIcon.EDIT));
+        edit.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ICON);
+        edit.setAriaLabel("Editar " + m.name());
+        edit.getElement().setAttribute("title", "Editar");
+        edit.addClickListener(e -> openEditDialog(m));
+
         Button delete = new Button(new Icon(VaadinIcon.TRASH));
         delete.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ICON, ButtonVariant.LUMO_ERROR);
         delete.setAriaLabel("Remover " + m.name());
         delete.addClickListener(e -> deleteMonitor(m));
 
-        HorizontalLayout line = new HorizontalLayout(dot, info, badge, spark, interval, latency, pct, expand, delete);
+        HorizontalLayout line = new HorizontalLayout(dot, info, badge, spark, interval, latency, pct, expand, pause, edit, delete);
         line.setWidthFull();
         line.setAlignItems(FlexComponent.Alignment.CENTER);
         line.getStyle().set("flex-wrap", "wrap");
@@ -419,8 +541,10 @@ public class DashboardView extends VerticalLayout {
             details.add(none);
         } else {
             for (IncidentResponse inc : incidents) {
-                String period = DATE_TIME.format(inc.startedAt())
-                        + (inc.resolvedAt() != null ? " → " + DATE_TIME.format(inc.resolvedAt()) : " → em aberto");
+                String period = dateTime.format(inc.startedAt())
+                        + (inc.resolvedAt() != null
+                            ? " → " + dateTime.format(inc.resolvedAt()) + " (" + humanDuration(inc.startedAt(), inc.resolvedAt()) + ")"
+                            : " → em aberto (" + humanDuration(inc.startedAt(), Instant.now()) + ")");
                 Span when = new Span(period);
                 Span cause = new Span(inc.cause() == null ? "" : inc.cause());
                 cause.getStyle().set("overflow", "hidden").set("text-overflow", "ellipsis").set("white-space", "nowrap");
@@ -434,19 +558,19 @@ public class DashboardView extends VerticalLayout {
         return details;
     }
 
-    private static Component uptimeChart(MonitorHistory history) {
+    private Component uptimeChart(MonitorHistory history) {
         List<Double> values = new ArrayList<>();
         List<String> colors = new ArrayList<>();
         List<String> tips = new ArrayList<>();
         for (HistoryBucket b : history.buckets()) {
             values.add(b.uptimePercent());
             colors.add(b.uptimePercent() >= 99.9 ? SvgCharts.UP : b.uptimePercent() >= 95 ? SvgCharts.WARN : SvgCharts.DOWN);
-            tips.add(HOUR.format(b.bucketStart()) + " — " + b.uptimePercent() + "% (" + b.totalChecks() + " checagens)");
+            tips.add(hour.format(b.bucketStart()) + " — " + b.uptimePercent() + "% (" + b.totalChecks() + " checagens)");
         }
         return chartBlock("Disponibilidade (%)", SvgCharts.bars(values, 100, colors, tips), history);
     }
 
-    private static Component latencyChart(MonitorHistory history) {
+    private Component latencyChart(MonitorHistory history) {
         List<Double> values = new ArrayList<>();
         List<String> colors = new ArrayList<>();
         List<String> tips = new ArrayList<>();
@@ -454,20 +578,20 @@ public class DashboardView extends VerticalLayout {
         for (HistoryBucket b : history.buckets()) {
             values.add(b.avgLatencyMs());
             colors.add(SvgCharts.PRIMARY);
-            tips.add(HOUR.format(b.bucketStart()) + " — " + Math.round(b.avgLatencyMs()) + "ms médio (p95 "
+            tips.add(hour.format(b.bucketStart()) + " — " + Math.round(b.avgLatencyMs()) + "ms médio (p95 "
                     + Math.round(b.p95LatencyMs()) + "ms)");
             max = Math.max(max, b.avgLatencyMs());
         }
         return chartBlock("Latência média (ms) — máx. " + Math.round(max) + "ms", SvgCharts.bars(values, max, colors, tips), history);
     }
 
-    private static Component chartBlock(String title, String svg, MonitorHistory history) {
+    private Component chartBlock(String title, String svg, MonitorHistory history) {
         Span label = new Span(title);
         label.getStyle().set("color", MUTED).set("font-size", "var(--lumo-font-size-xs)").set("font-weight", "500")
                 .set("display", "block").set("margin-bottom", "var(--lumo-space-xs)");
         List<HistoryBucket> buckets = history.buckets();
-        Span first = new Span(HOUR.format(buckets.get(0).bucketStart()));
-        Span last = new Span(HOUR.format(buckets.get(buckets.size() - 1).bucketStart()));
+        Span first = new Span(hour.format(buckets.get(0).bucketStart()));
+        Span last = new Span(hour.format(buckets.get(buckets.size() - 1).bucketStart()));
         HorizontalLayout axis = new HorizontalLayout(first, last);
         axis.setWidthFull();
         axis.setJustifyContentMode(FlexComponent.JustifyContentMode.BETWEEN);
@@ -488,8 +612,28 @@ public class DashboardView extends VerticalLayout {
         return div;
     }
 
-    private static Span metric(String text, String width) {
+    private static String humanDuration(Instant from, Instant to) {
+        Duration d = Duration.between(from, to);
+        long days = d.toDays();
+        long hours = d.toHoursPart();
+        long minutes = d.toMinutesPart();
+        if (days > 0) {
+            return days + " d " + hours + " h";
+        }
+        if (hours > 0) {
+            return hours + " h " + minutes + " min";
+        }
+        return d.toMinutes() > 0 ? minutes + " min" : d.toSeconds() + " s";
+    }
+
+    private void applyZone(ZoneId zone) {
+        dateTime = DateTimeFormatter.ofPattern("dd/MM HH:mm").withZone(zone);
+        hour = DateTimeFormatter.ofPattern("HH:mm").withZone(zone);
+    }
+
+    private static Span metric(String text, String width, String tooltip) {
         Span span = new Span(text);
+        span.getElement().setAttribute("title", tooltip);
         span.getStyle().set("width", width).set("text-align", "right").set("flex-shrink", "0")
                 .set("font-family", "var(--lumo-font-family-monospace, monospace)").set("font-size", "var(--lumo-font-size-s)");
         return span;
@@ -538,17 +682,39 @@ public class DashboardView extends VerticalLayout {
         UI ui = attachEvent.getUI();
         refresh();
 
+        // Datas no fuso do navegador (o servidor/Docker normalmente roda em UTC).
+        ui.getPage().executeJs("return Intl.DateTimeFormat().resolvedOptions().timeZone")
+                .then(String.class, tz -> {
+                    try {
+                        applyZone(ZoneId.of(tz));
+                        refresh();
+                    } catch (DateTimeException ignored) {
+                        // mantém o fuso do servidor
+                    }
+                });
+
         unsubscribe = events.subscribe(event -> {
             if (!user.getId().equals(event.userId())) {
                 return;
             }
-            boolean important = event.type() != MonitorEvents.Type.CHECK;
-            if (!important && !refreshQueued.compareAndSet(false, true)) {
-                return; // já existe uma atualização pendente
-            }
             try {
+                if (event.type() == MonitorEvents.Type.CHECK) {
+                    // Checagens são frequentes: agrupa tudo o que chegar na janela em uma única atualização.
+                    if (refreshQueued.compareAndSet(false, true)) {
+                        CompletableFuture.runAsync(() -> {
+                            try {
+                                ui.access(() -> {
+                                    refreshQueued.set(false);
+                                    refresh();
+                                });
+                            } catch (UIDetachedException ignored) {
+                                refreshQueued.set(false);
+                            }
+                        }, CompletableFuture.delayedExecutor(REFRESH_COALESCE_MS, TimeUnit.MILLISECONDS));
+                    }
+                    return;
+                }
                 ui.access(() -> {
-                    refreshQueued.set(false);
                     refresh();
                     if (event.type() == MonitorEvents.Type.INCIDENT_OPENED) {
                         toast("🚨 " + event.monitorName() + " está fora do ar: " + event.cause(),
