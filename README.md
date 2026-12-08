@@ -45,42 +45,32 @@ Desenvolvida integralmente em **Java 21**, incluindo backend e frontend, com foc
 ```text
 src/main/java
 ├── db/migration/
-│   └── V1__Initial_schema.java
+│   └── V1__Initial_schema.java          (V2+ em src/main/resources/db/migration/*.sql)
 │
 └── com/uptime/
     ├── UptimeApplication.java
     │
     ├── config/
-    │   ├── SecurityConfig
-    │   ├── JwtConfig
-    │   └── ApplicationProperties
+    │   ├── SecurityConfig               (cadeia JWT para /api/** + login web)
+    │   ├── BeansConfig                  (JWT, BCrypt, UrlGuard, LoginAttemptService)
+    │   ├── UptimeProperties             (propriedades uptime.*)
+    │   ├── DbUserDetailsService
+    │   └── LoginAttemptListener
     │
-    ├── domain/
-    │   ├── AppUser
-    │   ├── Monitor
-    │   ├── PingLog
-    │   └── Incident
-    │
-    ├── repository/
-    │   └── Spring Data Repositories
-    │
-    ├── dto/
-    │   └── API Contracts (Java Records)
+    ├── domain/        AppUser, Monitor, PingLog, Incident
+    ├── repository/    Spring Data Repositories
+    ├── dto/           Contratos da API (Java Records)
     │
     ├── service/
-    │   ├── CheckRecorder
-    │   ├── MonitorCheckRunner
-    │   ├── MonitorScheduler
-    │   └── Notification Services
+    │   ├── CheckRecorder, MonitorCheckRunner, MonitorScheduler, DueTracker
+    │   ├── JdkHttpChecker, UrlGuard     (checagem HTTP com proteção SSRF)
+    │   ├── NotificationService, MonitorEvents, UptimeMetrics
+    │   ├── MonitorService, UserService, TokenService
+    │   ├── LoginAttemptService          (anti força bruta)
+    │   └── PingLogRetention             (limpeza do histórico)
     │
-    ├── api/
-    │   └── REST Controllers
-    │
-    └── ui/
-        ├── LoginView
-        ├── RegisterView
-        ├── DashboardView
-        └── SvgCharts
+    ├── api/           Controllers REST
+    └── ui/            LoginView, RegisterView, DashboardView, SvgCharts
 ```
 
 ## ⚙️ Como executar
@@ -154,11 +144,11 @@ A aplicação utiliza variáveis de ambiente para configuração:
 | `SPRING_MAIL_USERNAME` | — | Usuário SMTP |
 | `SPRING_MAIL_PASSWORD` | — | Senha SMTP |
 | `PORT` | `8080` | Porta HTTP da aplicação |
-| `ALLOW_PRIVATE_TARGETS` | `false` | Permite monitores/webhooks em localhost e redes privadas (desliga a proteção SSRF) |
-| `MAX_LOGIN_FAILURES` | `5` | Falhas de login por e-mail antes de bloquear temporariamente (HTTP 429) |
-| `LOGIN_FAILURE_WINDOW_MINUTES` | `15` | Janela de contagem/bloqueio das falhas de login |
-| `MAX_MONITORS_PER_USER` | `50` | Máximo de monitores por conta (`0` = ilimitado) |
-| `PING_LOG_RETENTION_DAYS` | `90` | Dias de retenção dos logs de ping (`0` = manter para sempre) |
+| `MAX_MONITORS_PER_USER` | `50` | Limite de monitores por conta (`0` = sem limite) |
+| `RETENTION_DAYS` | `90` | Dias de histórico de checagens mantidos (`0` = nunca apagar) |
+| `ALLOW_PRIVATE_TARGETS` | `false` | Permite monitores/webhooks para localhost e redes privadas (veja abaixo) |
+| `LOGIN_MAX_FAILURES` | `5` | Falhas de login antes do bloqueio temporário |
+| `LOGIN_LOCK_MINUTES` | `15` | Duração do bloqueio e da janela de contagem |
 
 > **Segurança:** configure uma chave JWT forte e exclusiva em ambientes de produção. Nunca utilize credenciais padrão em ambientes públicos.
 
@@ -228,4 +218,16 @@ O sistema acompanha indicadores importantes para análise de disponibilidade e d
 - **Uptime:** percentual de disponibilidade de cada endpoint.
 - **Latência média:** tempo médio de resposta das verificações.
 - **P95:** percentil 95 da latência.
-- **Status HTTP:** comparação entre o código recebido
+- **Status HTTP:** comparação entre o código recebido com o esperado para o monitor.
+
+## 🛡️ Segurança
+
+- **Proteção SSRF:** por padrão, monitores e webhooks que apontem para `localhost`, IPs privados, link-local (ex.: `169.254.169.254`) ou CGNAT são rejeitados no cadastro e novamente a cada checagem (incluindo cada redirect, que é seguido manualmente, até 5 saltos). Para monitorar serviços da rede interna em uma instalação própria, use `ALLOW_PRIVATE_TARGETS=true`. *Limitação:* há uma pequena janela de DNS rebinding entre a validação e a conexão; em ambientes de alto risco, complemente com regras de egress no firewall.
+- **Força bruta:** após `LOGIN_MAX_FAILURES` falhas, o e-mail fica bloqueado por `LOGIN_LOCK_MINUTES` (HTTP 429 na API). O contador é em memória, por instância.
+- **Limites por conta:** `MAX_MONITORS_PER_USER` evita abuso de recursos.
+- **Segredos:** defina `SECRET_KEY` e a senha do banco (veja `infra/.env.example`). A aplicação avisa no log quando a chave de exemplo está em uso. O Postgres do `docker-compose` escuta apenas em `127.0.0.1`.
+- `/metrics` e `/health` são públicos; em produção, restrinja `/metrics` no proxy reverso.
+
+## 🗄️ Retenção de dados
+
+Uma rotina diária (03:17) remove checagens com mais de `RETENTION_DAYS` dias. Consultas de uptime com janela maior que a retenção refletem apenas o período mantido.
