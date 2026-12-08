@@ -19,7 +19,14 @@ public class UserService {
     private final PasswordEncoder encoder;
     private final TokenService tokens;
 
-    public UserService(UserRepository users, PasswordEncoder encoder, TokenService tokens) {
+    private final LoginAttemptLimiter limiter;
+    /** Hash descartável: iguala o tempo de resposta quando o e-mail não existe (evita enumeração por timing). */
+    private final String dummyHash;
+
+    public UserService(UserRepository users, PasswordEncoder encoder, TokenService tokens,
+                       LoginAttemptLimiter limiter) {
+        this.limiter = limiter;
+        this.dummyHash = encoder.encode(UUID.randomUUID().toString());
         this.users = users;
         this.encoder = encoder;
         this.tokens = tokens;
@@ -43,10 +50,18 @@ public class UserService {
 
     /** Valida as credenciais e devolve um token JWT. */
     public String authenticate(String email, String rawPassword) {
-        AppUser user = users.findByEmail(normalize(email)).orElse(null);
-        if (user == null || !encoder.matches(rawPassword, user.getHashedPassword())) {
+        String key = normalize(email);
+        if (limiter.isBlocked(key)) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Muitas tentativas de login. Tente novamente mais tarde.");
+        }
+        AppUser user = users.findByEmail(key).orElse(null);
+        boolean ok = encoder.matches(rawPassword, user == null ? dummyHash : user.getHashedPassword());
+        if (user == null || !ok) {
+            limiter.recordFailure(key);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Credenciais inválidas");
         }
+        limiter.reset(key);
         return tokens.createAccessToken(user.getId());
     }
 
