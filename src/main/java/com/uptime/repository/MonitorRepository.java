@@ -16,6 +16,8 @@ public interface MonitorRepository extends JpaRepository<Monitor, UUID> {
 
     List<Monitor> findByActiveTrue();
 
+    long countByUserId(UUID userId);
+
     long countByActiveFalse();
 
     long countByActiveTrueAndLastStatusTrue();
