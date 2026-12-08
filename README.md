@@ -154,6 +154,11 @@ A aplicação utiliza variáveis de ambiente para configuração:
 | `SPRING_MAIL_USERNAME` | — | Usuário SMTP |
 | `SPRING_MAIL_PASSWORD` | — | Senha SMTP |
 | `PORT` | `8080` | Porta HTTP da aplicação |
+| `ALLOW_PRIVATE_TARGETS` | `false` | Permite monitores/webhooks em localhost e redes privadas (desliga a proteção SSRF) |
+| `MAX_LOGIN_FAILURES` | `5` | Falhas de login por e-mail antes de bloquear temporariamente (HTTP 429) |
+| `LOGIN_FAILURE_WINDOW_MINUTES` | `15` | Janela de contagem/bloqueio das falhas de login |
+| `MAX_MONITORS_PER_USER` | `50` | Máximo de monitores por conta (`0` = ilimitado) |
+| `PING_LOG_RETENTION_DAYS` | `90` | Dias de retenção dos logs de ping (`0` = manter para sempre) |
 
 > **Segurança:** configure uma chave JWT forte e exclusiva em ambientes de produção. Nunca utilize credenciais padrão em ambientes públicos.
 
