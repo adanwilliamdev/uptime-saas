@@ -33,4 +33,8 @@ public interface PingLogRepository extends JpaRepository<PingLog, Long> {
     @Modifying
     @Query("delete from PingLog p where p.monitorId = :id")
     void deleteByMonitorId(@Param("id") UUID id);
+
+    @Modifying
+    @Query("delete from PingLog p where p.createdAt < :before")
+    int deleteOlderThan(@Param("before") Instant before);
 }
