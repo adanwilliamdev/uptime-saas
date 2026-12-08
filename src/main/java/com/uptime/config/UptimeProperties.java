@@ -4,14 +4,16 @@ import org.springframework.boot.context.properties.ConfigurationProperties;
 import org.springframework.boot.context.properties.bind.DefaultValue;
 
 @ConfigurationProperties(prefix = "uptime")
-public record UptimeProperties(Security security, Scheduler scheduler, Notifications notifications,
-                               @DefaultValue Retention retention, @DefaultValue Limits limits) {
+public record UptimeProperties(
+        Security security,
+        Scheduler scheduler,
+        Notifications notifications,
+        @DefaultValue Limits limits,
+        @DefaultValue Retention retention,
+        @DefaultValue Checks checks,
+        @DefaultValue Login login) {
 
-    public record Security(String secretKey,
-                           int accessTokenExpireMinutes,
-                           @DefaultValue("false") boolean allowPrivateTargets,
-                           @DefaultValue("5") int maxLoginFailures,
-                           @DefaultValue("15") int loginFailureWindowMinutes) {
+    public record Security(String secretKey, int accessTokenExpireMinutes) {
     }
 
     public record Scheduler(boolean enabled, int tickSeconds) {
@@ -20,10 +22,19 @@ public record UptimeProperties(Security security, Scheduler scheduler, Notificat
     public record Notifications(int httpTimeoutSeconds, String mailFrom) {
     }
 
-    /** {@code pingLogDays <= 0} desativa a limpeza automática. */
-    public record Retention(@DefaultValue("90") int pingLogDays) {
+    /** Limites por usuário (evita abuso de recursos em ambiente multiusuário). */
+    public record Limits(@DefaultValue("50") int maxMonitorsPerUser) {
     }
 
-    public record Limits(@DefaultValue("50") int maxMonitorsPerUser) {
+    /** Retenção do histórico de checagens ({@code ping_logs}). 0 desativa a limpeza. */
+    public record Retention(@DefaultValue("90") int days) {
+    }
+
+    /** Proteção SSRF: por padrão, monitores/webhooks para redes internas são bloqueados. */
+    public record Checks(@DefaultValue("false") boolean allowPrivateTargets) {
+    }
+
+    /** Proteção contra força bruta no login. */
+    public record Login(@DefaultValue("5") int maxFailures, @DefaultValue("15") int lockMinutes) {
     }
 }
