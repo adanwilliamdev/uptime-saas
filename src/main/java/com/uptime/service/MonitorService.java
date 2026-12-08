@@ -14,6 +14,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
+import com.uptime.config.UptimeProperties;
 import com.uptime.domain.Monitor;
 import com.uptime.dto.HistoryBucket;
 import com.uptime.dto.IncidentResponse;
@@ -34,7 +35,13 @@ public class MonitorService {
     private final PingLogRepository pingLogs;
     private final IncidentRepository incidents;
 
-    public MonitorService(MonitorRepository monitors, PingLogRepository pingLogs, IncidentRepository incidents) {
+    private final UrlGuard guard;
+    private final UptimeProperties props;
+
+    public MonitorService(MonitorRepository monitors, PingLogRepository pingLogs, IncidentRepository incidents,
+                          UrlGuard guard, UptimeProperties props) {
+        this.guard = guard;
+        this.props = props;
         this.monitors = monitors;
         this.pingLogs = pingLogs;
         this.incidents = incidents;
@@ -49,6 +56,17 @@ public class MonitorService {
         return s == null || s.isBlank() ? null : s.trim();
     }
 
+    private void validateTarget(String url) {
+        if (url == null || url.isBlank()) {
+            return;
+        }
+        try {
+            guard.validateConfigured(url);
+        } catch (IllegalArgumentException e) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY, e.getMessage());
+        }
+    }
+
     @Transactional(readOnly = true)
     public List<MonitorResponse> list(UUID userId) {
         return monitors.findByUserIdOrderByCreatedAtDesc(userId).stream().map(MonitorResponse::from).toList();
@@ -56,6 +74,13 @@ public class MonitorService {
 
     @Transactional
     public MonitorResponse create(UUID userId, MonitorRequest r) {
+        int max = props.limits().maxMonitorsPerUser();
+        if (max > 0 && monitors.countByUserId(userId) >= max) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "Limite de " + max + " monitores por conta atingido");
+        }
+        validateTarget(r.url());
+        validateTarget(r.notifyWebhookUrl());
         Monitor m = new Monitor(userId, r.name().trim(), r.url().trim());
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
         if (r.timeoutSeconds() != null) m.setTimeoutSeconds(r.timeoutSeconds());
@@ -70,6 +95,8 @@ public class MonitorService {
     @Transactional
     public MonitorResponse update(UUID userId, UUID monitorId, MonitorUpdateRequest r) {
         Monitor m = owned(userId, monitorId);
+        validateTarget(r.url());
+        validateTarget(r.notifyWebhookUrl());
         if (r.name() != null) m.setName(r.name().trim());
         if (r.url() != null) m.setUrl(r.url().trim());
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
@@ -136,9 +163,8 @@ public class MonitorService {
             double avg = latencies.isEmpty() ? 0.0 : latencies.stream().mapToDouble(Double::doubleValue).sum() / latencies.size();
             double p95 = 0.0;
             if (!latencies.isEmpty()) {
-                int idx = (int) (latencies.size() * 0.95) - 1;
-                if (idx < 0) idx += latencies.size();
-                p95 = latencies.get(Math.max(0, idx));
+                int idx = (int) Math.ceil(latencies.size() * 0.95) - 1; // nearest-rank
+                p95 = latencies.get(Math.max(0, Math.min(idx, latencies.size() - 1)));
             }
             Instant bucketStart = since.plusMillis(e.getKey() * bucketMillis);
             result.add(new HistoryBucket(bucketStart, total, upCount,
