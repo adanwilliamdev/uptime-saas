@@ -66,14 +66,6 @@ public class MonitorScheduler {
 
     @PreDestroy
     void shutdown() {
-        executor.shutdown();
-        try {
-            if (!executor.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS)) {
-                executor.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            executor.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
+        executor.shutdownNow();
     }
 }
