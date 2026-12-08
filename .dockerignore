@@ -1,0 +1,10 @@
+.git
+.github
+.idea
+.vscode
+target
+node_modules
+*.iml
+.env
+infra
+README.md
