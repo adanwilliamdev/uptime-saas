@@ -33,18 +33,15 @@ public class NotificationService {
     private final ObjectMapper mapper;
     private final ObjectProvider<JavaMailSender> mailSender;
     private final UrlGuard guard;
-    private final HttpClient client = HttpClient.newBuilder()
-            .followRedirects(HttpClient.Redirect.NEVER)
-            .connectTimeout(Duration.ofSeconds(10))
-            .build();
+    private final HttpClient client = HttpClient.newHttpClient();
 
     public NotificationService(UptimeProperties props, UptimeMetrics metrics, ObjectMapper mapper,
                                ObjectProvider<JavaMailSender> mailSender, UrlGuard guard) {
-        this.guard = guard;
         this.props = props;
         this.metrics = metrics;
         this.mapper = mapper;
         this.mailSender = mailSender;
+        this.guard = guard;
     }
 
     public void notify(EventKind event, String monitorName, String monitorUrl,
@@ -68,12 +65,11 @@ public class NotificationService {
     private void sendWebhook(String webhookUrl, String name, String url, EventKind event, String cause) {
         String message = buildMessage(name, url, event, cause);
         try {
+            guard.checkResolved(URI.create(webhookUrl)); // webhook também não pode atingir a rede interna
             String json = mapper.writeValueAsString(Map.of(
                     "text", message, "content", message,
                     "event", event.name().toLowerCase(), "monitor", name));
-            URI target = URI.create(webhookUrl);
-            guard.assertAllowed(target);
-            HttpRequest request = HttpRequest.newBuilder(target)
+            HttpRequest request = HttpRequest.newBuilder(URI.create(webhookUrl))
                     .timeout(Duration.ofSeconds(props.notifications().httpTimeoutSeconds()))
                     .header("Content-Type", "application/json")
                     .POST(HttpRequest.BodyPublishers.ofString(json))
