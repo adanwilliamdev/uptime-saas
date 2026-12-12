@@ -25,7 +25,7 @@ public class RetentionJob {
 
     public RetentionJob(PingLogRepository pingLogs, UptimeProperties props) {
         this.pingLogs = pingLogs;
-        this.retentionDays = props.retention().pingLogDays();
+        this.retentionDays = props.retention().days();
     }
 
     @Scheduled(cron = "${uptime.retention.cron:0 30 3 * * *}")
