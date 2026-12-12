@@ -43,10 +43,9 @@ Desenvolvida integralmente em **Java 21**, incluindo backend e frontend, com foc
 ## 🏗️ Arquitetura do Projeto
 
 ```text
+src/main/resources/db/migration/         (migrations Flyway em SQL: V1, V2, ...)
+
 src/main/java
-├── db/migration/
-│   └── V1__Initial_schema.java          (V2+ em src/main/resources/db/migration/*.sql)
-│
 └── com/uptime/
     ├── UptimeApplication.java
     │
