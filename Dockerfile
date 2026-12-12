@@ -1,5 +1,5 @@
 # --- build (inclui o build de produção do frontend Vaadin) ---
-FROM maven:3.9-eclipse-temurin-21 AS build
+FROM maven:3.10.0-eclipse-temurin-27 AS build
 WORKDIR /workspace
 # Camada de dependências: só é refeita quando o pom.xml muda
 COPY pom.xml .
