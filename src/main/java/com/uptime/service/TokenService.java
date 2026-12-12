@@ -28,6 +28,7 @@ public class TokenService {
     public String createAccessToken(UUID userId) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
+                .issuer(props.security().issuer())
                 .subject(userId.toString())
                 .issuedAt(now)
                 .expiresAt(now.plus(props.security().accessTokenExpireMinutes(), ChronoUnit.MINUTES))
