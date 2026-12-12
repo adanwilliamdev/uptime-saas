@@ -14,7 +14,7 @@ Desenvolvida integralmente em **Java 21**, incluindo backend e frontend, com foc
 - 🔔 **Sistema de notificações:** alertas por webhook (Slack/Discord) e e-mail via SMTP.
 - 📊 **Histórico e indicadores:** uptime, latência média, percentil p95 e histórico de verificações.
 - ⚡ **Atualização em tempo real:** sincronização automática do dashboard utilizando Vaadin Push.
-- 📈 **Observabilidade:** métricas Prometheus em `/metrics` e verificação de saúde em `/health`.
+- 📈 **Observabilidade:** métricas Prometheus em `/metrics` e verificação de saúde em `/health` (porta de gerenciamento 8081).
 - 🗄️ **Persistência e versionamento:** PostgreSQL com migrations gerenciadas pelo Flyway.
 
 ## 🧩 Stack Tecnológica
@@ -88,9 +88,13 @@ docker compose -f infra/docker-compose.yml up -d db
 
 ### 2. Executar a aplicação
 
+Para desenvolvimento local use o profile `dev` (traz uma chave JWT e senha de banco *somente de desenvolvimento*):
+
 ```bash
-mvn spring-boot:run
+mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
+
+> Sem o profile `dev`, a aplicação **recusa subir** se `SECRET_KEY` ou `DATABASE_PASSWORD` estiverem ausentes ou com valores de exemplo.
 
 ### 3. Acessar o sistema
 
@@ -106,13 +110,15 @@ Crie sua conta e cadastre o primeiro endpoint para iniciar o monitoramento.
 mvn -Pproduction clean package
 ```
 
-Executar o JAR:
+Executar o JAR (defina `SECRET_KEY` e `DATABASE_PASSWORD`):
 
 ```bash
-java -jar target/uptime-saas-2.0.0.jar
+SECRET_KEY="$(openssl rand -base64 48)" DATABASE_PASSWORD=... java -jar target/uptime-saas-2.0.0.jar
 ```
 
 ### Executar com Docker
+
+Copie `infra/.env.example` para `infra/.env` e preencha `POSTGRES_PASSWORD` e `SECRET_KEY` (o compose não sobe sem eles).
 
 ```bash
 docker compose -f infra/docker-compose.yml --profile app up --build
@@ -132,8 +138,11 @@ A aplicação utiliza variáveis de ambiente para configuração:
 |---|---|---|
 | `DATABASE_URL` | `jdbc:postgresql://127.0.0.1:5433/uptime_db` | URL de conexão JDBC |
 | `DATABASE_USER` | `uptime` | Usuário do banco |
-| `DATABASE_PASSWORD` | `uptime_secret` | Senha do banco |
-| `SECRET_KEY` | Valor de desenvolvimento | Chave de assinatura JWT (mínimo 32 caracteres) |
+| `DATABASE_PASSWORD` | — (obrigatória fora do profile `dev`) | Senha do banco |
+| `SECRET_KEY` | — (obrigatória fora do profile `dev`) | Chave de assinatura JWT (mínimo 32 caracteres) |
+| `JWT_ISSUER` | `uptime-saas` | Claim `iss` emitida e validada nos tokens |
+| `MANAGEMENT_PORT` | `8081` | Porta de `/health` e `/metrics` (não publique na internet) |
+| `AUTH_REQUESTS_PER_MINUTE` | `20` | POSTs por IP/minuto em login e cadastro (`0` = sem limite) |
 | `ACCESS_TOKEN_EXPIRE_MINUTES` | `60` | Validade do token |
 | `SCHEDULER_TICK_SECONDS` | `5` | Intervalo de execução do scheduler |
 | `NOTIFY_HTTP_TIMEOUT_SECONDS` | `5` | Timeout das notificações HTTP |
@@ -185,8 +194,8 @@ A aplicação disponibiliza endpoints REST versionados em `/api/v1`.
 
 | Endpoint | Descrição |
 |---|---|
-| `/health` | Verificação de saúde da aplicação |
-| `/metrics` | Métricas para Prometheus |
+| `:8081/health` | Verificação de saúde da aplicação |
+| `:8081/metrics` | Métricas para Prometheus |
 
 **Autenticação da API:**
 
@@ -217,16 +226,19 @@ O sistema acompanha indicadores importantes para análise de disponibilidade e d
 - **Uptime:** percentual de disponibilidade de cada endpoint.
 - **Latência média:** tempo médio de resposta das verificações.
 - **P95:** percentil 95 da latência.
-- **Status HTTP:** comparação entre o código recebido com o esperado para o monitor.
+- **Status HTTP:** comparação entre o código recebido com o esperado para o monitor. Se o esperado for 3xx, o redirect não é seguido.
 
 ## 🛡️ Segurança
 
 - **Proteção SSRF:** por padrão, monitores e webhooks que apontem para `localhost`, IPs privados, link-local (ex.: `169.254.169.254`) ou CGNAT são rejeitados no cadastro e novamente a cada checagem (incluindo cada redirect, que é seguido manualmente, até 5 saltos). Para monitorar serviços da rede interna em uma instalação própria, use `ALLOW_PRIVATE_TARGETS=true`. *Limitação:* há uma pequena janela de DNS rebinding entre a validação e a conexão; em ambientes de alto risco, complemente com regras de egress no firewall.
 - **Força bruta:** após `LOGIN_MAX_FAILURES` falhas, o e-mail fica bloqueado por `LOGIN_LOCK_MINUTES` (HTTP 429 na API). O contador é em memória, por instância.
 - **Limites por conta:** `MAX_MONITORS_PER_USER` evita abuso de recursos.
-- **Segredos:** defina `SECRET_KEY` e a senha do banco (veja `infra/.env.example`). A aplicação avisa no log quando a chave de exemplo está em uso. O Postgres do `docker-compose` escuta apenas em `127.0.0.1`.
-- `/metrics` e `/health` são públicos; em produção, restrinja `/metrics` no proxy reverso.
+- **Segredos:** `SECRET_KEY` e a senha do banco são obrigatórias; fora dos profiles `dev`/`test` a aplicação **falha na inicialização** se estiverem ausentes, fracas ou com valor de exemplo (veja `infra/.env.example`). O Postgres do `docker-compose` escuta apenas em `127.0.0.1`.
+- **Rate limit por IP:** `AUTH_REQUESTS_PER_MINUTE` limita login e cadastro por IP (HTTP 429). Atrás de proxy reverso, configure `server.forward-headers-strategy=native` para enxergar o IP real.
+- **JWT:** os tokens carregam e validam `iss` (`JWT_ISSUER`). Ainda não há refresh token nem revogação.
+- **`/health` e `/metrics`** ficam em porta separada (`MANAGEMENT_PORT`, padrão 8081), que o compose não publica. Aponte o Prometheus para essa porta pela rede interna.
+- **Instância única:** o agendador, o barramento de eventos do dashboard e o limitador de login são em memória. Rodar duas instâncias duplica checagens e alertas; execute apenas uma.
 
 ## 🗄️ Retenção de dados
 
-Uma rotina diária (03:17) remove checagens com mais de `RETENTION_DAYS` dias. Consultas de uptime com janela maior que a retenção refletem apenas o período mantido.
+Uma rotina diária (03:17) remove, em lotes de 5.000 linhas, as checagens com mais de `RETENTION_DAYS` dias. Consultas de uptime com janela maior que a retenção refletem apenas o período mantido.
