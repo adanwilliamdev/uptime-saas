@@ -21,8 +21,8 @@ public class LoginAttemptLimiter {
     private final Map<String, Deque<Long>> failures = new ConcurrentHashMap<>();
 
     public LoginAttemptLimiter(UptimeProperties props) {
-        this.maxFailures = props.security().maxLoginFailures();
-        this.windowNanos = Duration.ofMinutes(props.security().loginFailureWindowMinutes()).toNanos();
+        this.maxFailures = props.login().maxFailures();
+        this.windowNanos = Duration.ofMinutes(props.login().lockMinutes()).toNanos();
     }
 
     public boolean isBlocked(String key) {
