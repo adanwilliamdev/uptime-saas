@@ -42,6 +42,14 @@ public interface PingLogRepository extends JpaRepository<PingLog, Long> {
     @Query("delete from PingLog p where p.createdAt < :before")
     int deleteOlderThan(@Param("before") Instant before);
 
+    /** Apaga até {@code batchSize} linhas antigas por transação (evita lock longo e bloat). */
+    @Transactional
+    @Modifying
+    @Query(value = "delete from ping_logs where id in "
+            + "(select id from ping_logs where created_at < :before order by id limit :batchSize)",
+            nativeQuery = true)
+    int deleteBatchOlderThan(@Param("before") Instant before, @Param("batchSize") int batchSize);
+
     @Modifying
     @Query("delete from PingLog p where p.monitorId = :id")
     void deleteByMonitorId(@Param("id") UUID id);
