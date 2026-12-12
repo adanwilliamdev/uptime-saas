@@ -11,8 +11,9 @@ class LoginAttemptLimiterTest {
 
     private static LoginAttemptLimiter limiter(int max) {
         return new LoginAttemptLimiter(new UptimeProperties(
-                new UptimeProperties.Security("x".repeat(32), 60, false, max, 15), null, null,
-                new UptimeProperties.Retention(90), new UptimeProperties.Limits(50)));
+                new UptimeProperties.Security("x".repeat(32), 60, "uptime-saas"), null, null,
+                new UptimeProperties.Limits(50, 20), new UptimeProperties.Retention(90),
+                new UptimeProperties.Checks(false), new UptimeProperties.Login(max, 15)));
     }
 
     @Test
