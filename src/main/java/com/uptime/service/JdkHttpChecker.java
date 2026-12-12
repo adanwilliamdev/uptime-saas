@@ -14,6 +14,8 @@ import org.springframework.stereotype.Component;
  * Checagem HTTP com proteção SSRF: os redirects são seguidos manualmente para que cada
  * destino (inclusive o de cada redirecionamento) seja validado pelo {@link UrlGuard}.
  * O timeout configurado vale para a checagem inteira, somando todos os saltos.
+ * Se o status esperado for um redirect (301/302/303/307/308), o redirect não é seguido e
+ * o próprio status da primeira resposta é comparado.
  */
 @Component
 public class JdkHttpChecker implements HttpChecker {
@@ -50,7 +52,7 @@ public class JdkHttpChecker implements HttpChecker {
                 HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
                 int status = response.statusCode();
                 String location = response.headers().firstValue("Location").orElse(null);
-                if (isRedirect(status) && location != null) {
+                if (isRedirect(status) && location != null && !isRedirect(expectedStatusCode)) {
                     if (hop >= MAX_REDIRECTS) {
                         return new CheckResult(status, elapsedMs(start), false,
                                 "Redirecionamentos demais (máx. " + MAX_REDIRECTS + ")");
