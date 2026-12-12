@@ -9,7 +9,6 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import com.sun.net.httpserver.HttpServer;
-import com.uptime.config.UptimeProperties;
 import com.uptime.service.CheckResult;
 import com.uptime.service.JdkHttpChecker;
 import com.uptime.service.UrlGuard;
@@ -20,9 +19,7 @@ class JdkHttpCheckerTest {
     private String base;
 
     private static UrlGuard guard(boolean allowPrivate) {
-        return new UrlGuard(new UptimeProperties(
-                new UptimeProperties.Security("x".repeat(32), 60, allowPrivate, 5, 15), null, null,
-                new UptimeProperties.Retention(90), new UptimeProperties.Limits(50)));
+        return new UrlGuard(allowPrivate);
     }
 
     @BeforeEach
