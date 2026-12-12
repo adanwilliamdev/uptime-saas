@@ -41,9 +41,8 @@ public class SecurityConfig extends VaadinWebSecurity {
 
     @Override
     protected void configure(HttpSecurity http) throws Exception {
-        http.authorizeHttpRequests(a -> a.requestMatchers(
-                new AntPathRequestMatcher("/health/**"),
-                new AntPathRequestMatcher("/metrics")).permitAll());
+        // /health e /metrics ficam na porta de gerenciamento (management.server.port), não nesta cadeia.
+        http.authorizeHttpRequests(a -> a.requestMatchers(new AntPathRequestMatcher("/health/**")).permitAll());
         super.configure(http);
         setLoginView(http, LoginView.class);
     }
