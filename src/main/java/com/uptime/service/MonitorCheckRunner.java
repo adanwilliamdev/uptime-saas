@@ -21,16 +21,16 @@ public class MonitorCheckRunner {
     private final MonitorRepository monitors;
     private final HttpChecker httpChecker;
     private final CheckRecorder recorder;
-    private final NotificationService notifications;
+    private final IncidentNotifier notifier;
     private final MonitorEvents events;
     private final UptimeMetrics metrics;
 
     public MonitorCheckRunner(MonitorRepository monitors, HttpChecker httpChecker, CheckRecorder recorder,
-                              NotificationService notifications, MonitorEvents events, UptimeMetrics metrics) {
+                              IncidentNotifier notifier, MonitorEvents events, UptimeMetrics metrics) {
         this.monitors = monitors;
         this.httpChecker = httpChecker;
         this.recorder = recorder;
-        this.notifications = notifications;
+        this.notifier = notifier;
         this.events = events;
         this.metrics = metrics;
     }
@@ -41,8 +41,8 @@ public class MonitorCheckRunner {
             return;
         }
 
-        CheckResult result = httpChecker.check(monitor.getUrl(), monitor.getTimeoutSeconds(),
-                monitor.getExpectedStatusCode());
+        CheckResult result = httpChecker.check(new CheckSpec(monitor.getUrl(), monitor.getTimeoutSeconds(),
+                monitor.getExpectedStatusCode(), monitor.getHttpMethod(), monitor.getExpectedKeyword()));
         log.info("Checagem do monitor {}: {} (status={}, {}ms)", monitor.getName(),
                 result.up() ? "up" : "down", result.statusCode(), Math.round(result.latencyMs()));
         metrics.recordCheck(result.up(), result.latencyMs());
@@ -58,7 +58,7 @@ public class MonitorCheckRunner {
                 log.warn("Incidente aberto para monitor {}: {}", outcome.monitorName(), outcome.cause());
                 events.publish(new MonitorEvents.Event(MonitorEvents.Type.INCIDENT_OPENED, outcome.userId(),
                         monitorId, outcome.monitorName(), outcome.cause()));
-                notifications.notify(NotificationService.EventKind.OPENED, outcome.monitorName(),
+                notifier.deliver(NotificationService.EventKind.OPENED, outcome.incidentId(), outcome.monitorName(),
                         outcome.monitorUrl(), outcome.webhookUrl(), outcome.email(), outcome.cause());
             }
             case RESOLVED -> {
@@ -66,7 +66,7 @@ public class MonitorCheckRunner {
                 log.info("Incidente resolvido para monitor {}", outcome.monitorName());
                 events.publish(new MonitorEvents.Event(MonitorEvents.Type.INCIDENT_RESOLVED, outcome.userId(),
                         monitorId, outcome.monitorName(), null));
-                notifications.notify(NotificationService.EventKind.RESOLVED, outcome.monitorName(),
+                notifier.deliver(NotificationService.EventKind.RESOLVED, outcome.incidentId(), outcome.monitorName(),
                         outcome.monitorUrl(), outcome.webhookUrl(), outcome.email(), null);
             }
             case NONE -> { }
