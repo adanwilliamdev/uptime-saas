@@ -15,12 +15,11 @@ import java.util.Locale;
  * <ul>
  *   <li>{@link #checkSyntax(String)}: rápida, <b>sem DNS</b>; usada ao cadastrar/editar.</li>
  *   <li>{@link #checkResolved(URI)}: resolve o host e valida <b>todos</b> os IPs; usada a cada
- *       requisição (inclusive a cada redirect) e antes de enviar webhooks.</li>
+ *       requisição (inclusive a cada redirect) e antes de enviar webhooks. Cobre IPs literais.</li>
+ *   <li>{@link #resolvePublic(String)}: usada como <b>resolvedor DNS do cliente HTTP</b>
+ *       ({@link SafeHttp}). Os endereços validados são exatamente os usados na conexão, o que
+ *       elimina a janela de DNS rebinding entre "validar" e "conectar".</li>
  * </ul>
- *
- * <p>Limitação conhecida: entre a resolução e a conexão o cliente HTTP do JDK resolve o nome
- * novamente (janela de DNS rebinding). Para ambientes de alto risco, complemente com regras
- * de egress na rede/firewall.
  */
 public final class UrlGuard {
 
@@ -62,6 +61,22 @@ public final class UrlGuard {
                 throw blocked();
             }
         }
+    }
+
+    /**
+     * Resolve o host e devolve os endereços, rejeitando com {@link BlockedHostException} se algum for
+     * interno. Deve ser o único caminho de resolução do cliente HTTP.
+     */
+    public InetAddress[] resolvePublic(String host) throws UnknownHostException {
+        InetAddress[] addresses = InetAddress.getAllByName(host);
+        if (!allowPrivateTargets) {
+            for (InetAddress address : addresses) {
+                if (isForbidden(address)) {
+                    throw new BlockedHostException(blocked().getMessage());
+                }
+            }
+        }
+        return addresses;
     }
 
     // ---------------------------------------------------------------- internos
