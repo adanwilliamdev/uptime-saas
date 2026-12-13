@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.time.Clock;
 import java.util.concurrent.ConcurrentHashMap;
 
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 
@@ -30,6 +31,8 @@ public class IpRateLimitFilter extends OncePerRequestFilter {
     private final int maxPerMinute;
     private final Clock clock;
 
+    // @Autowired é obrigatório: com mais de um construtor o Spring não escolhe sozinho.
+    @Autowired
     public IpRateLimitFilter(UptimeProperties props) {
         this(props.limits().authRequestsPerMinute(), Clock.systemUTC());
     }
