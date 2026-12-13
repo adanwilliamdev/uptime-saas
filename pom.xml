@@ -94,7 +94,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
+            <!-- escopo compile: PgEventRelay usa PGConnection/PGNotification (LISTEN/NOTIFY) -->
         </dependency>
 
         <!-- Testes -->
