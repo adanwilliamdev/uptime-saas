@@ -71,18 +71,18 @@ public class CheckRecorder {
             String cause = result.errorMessage() != null
                     ? result.errorMessage()
                     : "HTTP " + result.statusCode() + " (esperado " + monitor.getExpectedStatusCode() + ")";
-            incidents.save(new Incident(monitorId, cause));
-            return outcome(CheckOutcome.Kind.OPENED, monitor, cause);
+            Incident created = incidents.save(new Incident(monitorId, cause));
+            return outcome(CheckOutcome.Kind.OPENED, monitor, created.getId(), cause);
         }
         if (becameUp && open.isPresent()) {
-            open.get().setResolvedAt(Instant.now());
-            return outcome(CheckOutcome.Kind.RESOLVED, monitor, null);
+            open.get().resolve(Instant.now());
+            return outcome(CheckOutcome.Kind.RESOLVED, monitor, open.get().getId(), null);
         }
         return CheckOutcome.none();
     }
 
-    private static CheckOutcome outcome(CheckOutcome.Kind kind, Monitor m, String cause) {
-        return new CheckOutcome(kind, m.getId(), m.getUserId(), m.getName(), m.getUrl(),
+    private static CheckOutcome outcome(CheckOutcome.Kind kind, Monitor m, UUID incidentId, String cause) {
+        return new CheckOutcome(kind, incidentId, m.getId(), m.getUserId(), m.getName(), m.getUrl(),
                 m.getNotifyWebhookUrl(), m.getNotifyEmail(), cause);
     }
 }
