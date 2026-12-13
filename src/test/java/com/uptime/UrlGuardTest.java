@@ -9,7 +9,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
-import com.uptime.service.BlockedHostException;
 import com.uptime.service.UnsafeUrlException;
 import com.uptime.service.UrlGuard;
 
@@ -45,23 +44,23 @@ class UrlGuardTest {
                 .isInstanceOf(UnsafeUrlException.class);
     }
 
+    /** É o que o resolvedor DNS do cliente HTTP chama: todos os IPs resolvidos precisam ser públicos. */
+    @Test
+    void requireAllowedRejeitaSeQualquerIpResolvidoForInterno() throws Exception {
+        java.net.InetAddress publico = java.net.InetAddress.getByName("8.8.8.8");
+        java.net.InetAddress interno = java.net.InetAddress.getByName("10.0.0.5");
+
+        assertThatCode(() -> guard.requireAllowed(new java.net.InetAddress[] {publico})).doesNotThrowAnyException();
+        assertThatThrownBy(() -> guard.requireAllowed(new java.net.InetAddress[] {publico, interno}))
+                .isInstanceOf(UnsafeUrlException.class);
+        assertThatCode(() -> new UrlGuard(true).requireAllowed(new java.net.InetAddress[] {interno}))
+                .doesNotThrowAnyException();
+    }
+
     @Test
     void permitirAlvosPrivadosDesativaABloqueio() {
         UrlGuard open = new UrlGuard(true);
         assertThatCode(() -> open.checkSyntax("http://localhost:8080/health")).doesNotThrowAnyException();
         assertThatThrownBy(() -> open.checkSyntax("ftp://x.com")).isInstanceOf(UnsafeUrlException.class);
-    }
-
-    @Test
-    void resolvePublicBloqueiaNomesQueResolvemParaIpInterno() {
-        assertThatThrownBy(() -> guard.resolvePublic("localhost")).isInstanceOf(BlockedHostException.class);
-        assertThatThrownBy(() -> guard.resolvePublic("127.0.0.1")).isInstanceOf(BlockedHostException.class);
-        assertThatThrownBy(() -> guard.resolvePublic("169.254.169.254")).isInstanceOf(BlockedHostException.class);
-    }
-
-    @Test
-    void resolvePublicPermiteIpPublicoEAlvosPrivadosQuandoLiberado() throws Exception {
-        assertThatCode(() -> guard.resolvePublic("8.8.8.8")).doesNotThrowAnyException();
-        assertThatCode(() -> new UrlGuard(true).resolvePublic("127.0.0.1")).doesNotThrowAnyException();
     }
 }
