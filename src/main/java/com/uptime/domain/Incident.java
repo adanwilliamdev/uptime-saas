@@ -33,6 +33,16 @@ public class Incident {
     @Column(nullable = false)
     private boolean notified = false;
 
+    /** Alerta de resolução entregue? (true por padrão; vira false quando o incidente é resolvido.) */
+    @Column(name = "resolved_notified", nullable = false)
+    private boolean resolvedNotified = true;
+
+    @Column(name = "notify_attempts", nullable = false)
+    private int notifyAttempts = 0;
+
+    @Column(name = "last_notify_attempt_at")
+    private Instant lastNotifyAttemptAt;
+
     protected Incident() {
     }
 
@@ -49,4 +59,16 @@ public class Incident {
     public String getCause() { return cause; }
     public boolean isNotified() { return notified; }
     public void setNotified(boolean notified) { this.notified = notified; }
+    public boolean isResolvedNotified() { return resolvedNotified; }
+    public void setResolvedNotified(boolean resolvedNotified) { this.resolvedNotified = resolvedNotified; }
+    public int getNotifyAttempts() { return notifyAttempts; }
+    public Instant getLastNotifyAttemptAt() { return lastNotifyAttemptAt; }
+
+    /** Marca o incidente como resolvido; o alerta de resolução fica pendente até ser entregue. */
+    public void resolve(Instant when) {
+        this.resolvedAt = when;
+        this.resolvedNotified = false;
+        this.notifyAttempts = 0; // nova fase de entrega: o alerta de resolução tem tentativas próprias
+        this.lastNotifyAttemptAt = null;
+    }
 }
