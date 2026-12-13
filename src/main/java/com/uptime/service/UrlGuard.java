@@ -15,11 +15,12 @@ import java.util.Locale;
  * <ul>
  *   <li>{@link #checkSyntax(String)}: rápida, <b>sem DNS</b>; usada ao cadastrar/editar.</li>
  *   <li>{@link #checkResolved(URI)}: resolve o host e valida <b>todos</b> os IPs; usada a cada
- *       requisição (inclusive a cada redirect) e antes de enviar webhooks. Cobre IPs literais.</li>
- *   <li>{@link #resolvePublic(String)}: usada como <b>resolvedor DNS do cliente HTTP</b>
- *       ({@link SafeHttp}). Os endereços validados são exatamente os usados na conexão, o que
- *       elimina a janela de DNS rebinding entre "validar" e "conectar".</li>
+ *       requisição (inclusive a cada redirect) e antes de enviar webhooks.</li>
  * </ul>
+ *
+ * <p>DNS rebinding: o {@link SafeHttpClients} usa um resolvedor DNS que chama
+ * {@link #requireAllowed(InetAddress[])} e devolve ao cliente <b>os mesmos IPs validados</b>, que são
+ * usados na conexão (SNI e Host seguem o nome original). Não existe uma segunda resolução.
  */
 public final class UrlGuard {
 
@@ -63,20 +64,16 @@ public final class UrlGuard {
         }
     }
 
-    /**
-     * Resolve o host e devolve os endereços, rejeitando com {@link BlockedHostException} se algum for
-     * interno. Deve ser o único caminho de resolução do cliente HTTP.
-     */
-    public InetAddress[] resolvePublic(String host) throws UnknownHostException {
-        InetAddress[] addresses = InetAddress.getAllByName(host);
-        if (!allowPrivateTargets) {
-            for (InetAddress address : addresses) {
-                if (isForbidden(address)) {
-                    throw new BlockedHostException(blocked().getMessage());
-                }
+    /** Rejeita se qualquer um dos endereços resolvidos for interno (a menos que alvos privados sejam permitidos). */
+    public void requireAllowed(InetAddress[] addresses) {
+        if (allowPrivateTargets) {
+            return;
+        }
+        for (InetAddress address : addresses) {
+            if (isForbidden(address)) {
+                throw blocked();
             }
         }
-        return addresses;
     }
 
     // ---------------------------------------------------------------- internos
