@@ -98,13 +98,7 @@ public class MonitorService {
         Monitor m = owned(userId, monitorId);
         validateTargets(r.url(), r.notifyWebhookUrl());
         if (r.name() != null) m.setName(r.name().trim());
-        if (r.url() != null && !r.url().trim().equals(m.getUrl())) {
-            m.setUrl(r.url().trim());
-            // histórico de estado pertence à URL antiga: recomeça do zero
-            m.setConsecutiveFailures(0);
-            m.setConsecutiveSuccesses(0);
-            m.setLastStatus(null);
-        }
+        if (r.url() != null) m.setUrl(r.url().trim());
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
         if (r.timeoutSeconds() != null) m.setTimeoutSeconds(r.timeoutSeconds());
         if (r.expectedStatusCode() != null) m.setExpectedStatusCode(r.expectedStatusCode());
@@ -169,8 +163,8 @@ public class MonitorService {
             double avg = latencies.isEmpty() ? 0.0 : latencies.stream().mapToDouble(Double::doubleValue).sum() / latencies.size();
             double p95 = 0.0;
             if (!latencies.isEmpty()) {
-                // nearest-rank: ceil(n * 0.95) - 1, em aritmética inteira
-                int idx = (latencies.size() * 95 + 99) / 100 - 1;
+                int idx = (int) (latencies.size() * 0.95) - 1;
+                if (idx < 0) idx += latencies.size();
                 p95 = latencies.get(Math.max(0, idx));
             }
             Instant bucketStart = since.plusMillis(e.getKey() * bucketMillis);
