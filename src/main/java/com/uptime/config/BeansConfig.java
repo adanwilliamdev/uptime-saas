@@ -3,7 +3,6 @@ package com.uptime.config;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
-import java.util.List;
 
 import javax.crypto.SecretKey;
 import javax.crypto.spec.SecretKeySpec;
@@ -12,15 +11,9 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
-import org.springframework.core.env.Environment;
 import org.springframework.security.crypto.bcrypt.BCryptPasswordEncoder;
 import org.springframework.security.crypto.password.PasswordEncoder;
-import org.springframework.security.oauth2.core.DelegatingOAuth2TokenValidator;
-import org.springframework.security.oauth2.core.OAuth2TokenValidator;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
-import org.springframework.security.oauth2.jwt.Jwt;
-import org.springframework.security.oauth2.jwt.JwtClaimNames;
-import org.springframework.security.oauth2.jwt.JwtClaimValidator;
 import org.springframework.security.oauth2.jwt.JwtDecoder;
 import org.springframework.security.oauth2.jwt.JwtEncoder;
 import org.springframework.security.oauth2.jwt.JwtValidators;
@@ -55,28 +48,23 @@ public class BeansConfig {
         return new BCryptPasswordEncoder();
     }
 
-    /** Chave HMAC do JWT. A aplicação não sobe com chave ausente, curta ou de exemplo (exceto em dev/test). */
-    @Bean
-    SecretKey jwtSecretKey(UptimeProperties props, Environment env) {
-        String secret = InsecureDefaults.checkSecretKey(props.security().secretKey(), env);
-        return new SecretKeySpec(secret.getBytes(StandardCharsets.UTF_8), "HmacSHA256");
+    private static SecretKey key(UptimeProperties props) {
+        byte[] bytes = props.security().secretKey().getBytes(StandardCharsets.UTF_8);
+        if (bytes.length < 32) {
+            throw new IllegalStateException("uptime.security.secret-key (SECRET_KEY) precisa ter ao menos 32 caracteres");
+        }
+        return new SecretKeySpec(bytes, "HmacSHA256");
     }
 
     @Bean
-    JwtEncoder jwtEncoder(SecretKey jwtSecretKey) {
-        return new NimbusJwtEncoder(new ImmutableSecret<>(jwtSecretKey));
+    JwtEncoder jwtEncoder(UptimeProperties props) {
+        return new NimbusJwtEncoder(new ImmutableSecret<>(key(props)));
     }
 
-    /** Além de assinatura e validade, exige as claims {@code iss} e {@code aud} esperadas. */
     @Bean
-    JwtDecoder jwtDecoder(SecretKey jwtSecretKey, UptimeProperties props) {
-        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(jwtSecretKey)
-                .macAlgorithm(MacAlgorithm.HS256).build();
-        String audience = props.security().audience();
-        OAuth2TokenValidator<Jwt> audienceValidator = new JwtClaimValidator<List<String>>(JwtClaimNames.AUD,
-                aud -> aud != null && aud.contains(audience));
-        decoder.setJwtValidator(new DelegatingOAuth2TokenValidator<>(
-                JwtValidators.createDefaultWithIssuer(props.security().issuer()), audienceValidator));
+    JwtDecoder jwtDecoder(UptimeProperties props) {
+        NimbusJwtDecoder decoder = NimbusJwtDecoder.withSecretKey(key(props)).macAlgorithm(MacAlgorithm.HS256).build();
+        decoder.setJwtValidator(JwtValidators.createDefaultWithIssuer(props.security().issuer()));
         return decoder;
     }
 }
