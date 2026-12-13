@@ -2,8 +2,6 @@ package com.uptime;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
-import static org.mockito.ArgumentMatchers.anyInt;
-import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
@@ -25,6 +23,7 @@ import com.uptime.dto.PingLogResponse;
 import com.uptime.service.CheckOutcome;
 import com.uptime.service.CheckRecorder;
 import com.uptime.service.CheckResult;
+import com.uptime.service.CheckSpec;
 import com.uptime.service.HttpChecker;
 import com.uptime.service.MonitorCheckRunner;
 import com.uptime.service.MonitorEvents;
@@ -137,6 +136,49 @@ class CheckFlowTest extends IntegrationTestBase {
     }
 
     @Test
+    void flappingAlternadoComThreshold2NuncaAbreIncidente() {
+        MonitorResponse m = newMonitor(2);
+
+        for (int i = 0; i < 4; i++) {
+            recorder.record(m.id(), down500());
+            recorder.record(m.id(), up200());
+        }
+
+        assertThat(monitors.incidents(userId, m.id(), 10)).isEmpty();
+        assertThat(monitors.list(userId).get(0).status()).isEqualTo("up");
+    }
+
+    @Test
+    void quedaRecuperacaoEQuedaDeNovoAbreDoisIncidentes() {
+        MonitorResponse m = newMonitor(2);
+
+        recorder.record(m.id(), down500());
+        assertThat(recorder.record(m.id(), down500()).kind()).isEqualTo(CheckOutcome.Kind.OPENED);
+        assertThat(recorder.record(m.id(), up200()).kind()).isEqualTo(CheckOutcome.Kind.RESOLVED);
+        recorder.record(m.id(), down500()); // 1 falha: ainda não derruba
+        assertThat(monitors.list(userId).get(0).status()).isEqualTo("up");
+        assertThat(recorder.record(m.id(), down500()).kind()).isEqualTo(CheckOutcome.Kind.OPENED);
+
+        List<IncidentResponse> incidents = monitors.incidents(userId, m.id(), 10);
+        assertThat(incidents).hasSize(2);
+        assertThat(incidents).filteredOn(i -> i.resolvedAt() == null).hasSize(1);
+    }
+
+    @Test
+    void trocarDeUrlZeraEstadoDoMonitor() {
+        MonitorResponse m = newMonitor(1);
+        recorder.record(m.id(), down500());
+        assertThat(monitors.list(userId).get(0).status()).isEqualTo("down");
+
+        monitors.update(userId, m.id(), new com.uptime.dto.MonitorUpdateRequest(
+                null, "https://example.org/novo", null, null, null, null, null, null, null));
+
+        MonitorResponse after = monitors.list(userId).get(0);
+        assertThat(after.status()).isEqualTo("pending");
+        assertThat(after.consecutiveFailures()).isZero();
+    }
+
+    @Test
     void monitorPausadoNaoRegistraChecagem() {
         MonitorResponse m = newMonitor(2);
         monitors.update(userId, m.id(), new com.uptime.dto.MonitorUpdateRequest(
@@ -152,7 +194,7 @@ class CheckFlowTest extends IntegrationTestBase {
         List<MonitorEvents.Event> received = new ArrayList<>();
         Runnable unsubscribe = events.subscribe(received::add);
         try {
-            when(httpChecker.check(anyString(), anyInt(), anyInt())).thenReturn(down500());
+            when(httpChecker.check(any(CheckSpec.class))).thenReturn(down500());
             runner.run(m.id());
 
             verify(notifications).notify(eq(NotificationService.EventKind.OPENED), eq("serviço-teste"),
@@ -161,7 +203,7 @@ class CheckFlowTest extends IntegrationTestBase {
             assertThat(received).extracting(MonitorEvents.Event::type)
                     .contains(MonitorEvents.Type.CHECK, MonitorEvents.Type.INCIDENT_OPENED);
 
-            when(httpChecker.check(anyString(), anyInt(), anyInt())).thenReturn(up200());
+            when(httpChecker.check(any(CheckSpec.class))).thenReturn(up200());
             runner.run(m.id());
 
             verify(notifications).notify(eq(NotificationService.EventKind.RESOLVED), eq("serviço-teste"),
@@ -176,6 +218,6 @@ class CheckFlowTest extends IntegrationTestBase {
     @Test
     void runnerIgnoraMonitorInexistente() {
         runner.run(UUID.randomUUID());
-        verify(httpChecker, never()).check(any(), anyInt(), anyInt());
+        verify(httpChecker, never()).check(any(CheckSpec.class));
     }
 }
