@@ -17,3 +17,5 @@ types.d.ts
 frontend/generated/
 src/main/bundles/
 src/main/frontend/generated/
+# Gerado automaticamente pelo Vaadin a cada build
+src/main/frontend/index.html
