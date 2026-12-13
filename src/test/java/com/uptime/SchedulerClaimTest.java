@@ -93,16 +93,19 @@ class SchedulerClaimTest extends IntegrationTestBase {
 
         var pool = Executors.newFixedThreadPool(2);
         try {
-            Future<List<UUID>> fa = pool.submit(() -> claims.claimDue(now, 1000));
-            Future<List<UUID>> fb = pool.submit(() -> claims.claimDue(now, 1000));
+            // Cada worker pede no máximo 3 (metade de 6). Com limite alto, o primeiro a chegar
+            // levaria todos os monitores e o segundo receberia vazio: comportamento correto do
+            // claim, mas que tornaria o teste dependente de timing.
+            Future<List<UUID>> fa = pool.submit(() -> claims.claimDue(now, 3));
+            Future<List<UUID>> fb = pool.submit(() -> claims.claimDue(now, 3));
 
             List<UUID> first = fa.get();
             List<UUID> second = fb.get();
 
             // Asserções claras primeiro: sem isso, AssertJ lança
             // IllegalArgumentException em vez de falha legível quando há vazio.
-            assertThat(first).isNotEmpty();
-            assertThat(second).isNotEmpty();
+            assertThat(first).hasSize(3);
+            assertThat(second).hasSize(3);
             assertThat(first).doesNotContainAnyElementsOf(second);
 
             // Invariante forte: os 6 monitores devidos foram reivindicados
