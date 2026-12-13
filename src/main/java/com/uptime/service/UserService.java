@@ -17,15 +17,15 @@ public class UserService {
 
     private final UserRepository users;
     private final PasswordEncoder encoder;
-    private final TokenService tokens;
     private final LoginAttemptService attempts;
+    /** Hash descartável: usado quando o e-mail não existe, para o tempo de resposta não revelar isso. */
+    private final String timingEqualizerHash;
 
-    public UserService(UserRepository users, PasswordEncoder encoder, TokenService tokens,
-                       LoginAttemptService attempts) {
+    public UserService(UserRepository users, PasswordEncoder encoder, LoginAttemptService attempts) {
         this.users = users;
         this.encoder = encoder;
-        this.tokens = tokens;
         this.attempts = attempts;
+        this.timingEqualizerHash = encoder.encode("timing-equalizer-" + UUID.randomUUID());
     }
 
     public static String normalize(String email) {
@@ -44,20 +44,22 @@ public class UserService {
         }
     }
 
-    /** Valida as credenciais e devolve um token JWT. */
-    public String authenticate(String email, String rawPassword) {
+    /** Valida as credenciais e devolve o usuário autenticado (a emissão de tokens é feita pelo chamador). */
+    public AppUser authenticate(String email, String rawPassword) {
         String key = normalize(email);
         if (attempts.isBlocked(key)) {
             throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
                     "Muitas tentativas de login. Tente novamente em alguns minutos.");
         }
         AppUser user = users.findByEmail(key).orElse(null);
-        if (user == null || !encoder.matches(rawPassword, user.getHashedPassword())) {
+        // sempre executa uma comparação BCrypt, exista o usuário ou não
+        boolean matches = encoder.matches(rawPassword, user != null ? user.getHashedPassword() : timingEqualizerHash);
+        if (user == null || !matches) {
             attempts.recordFailure(key);
             throw new ApiException(HttpStatus.UNAUTHORIZED, "Credenciais inválidas");
         }
         attempts.recordSuccess(key);
-        return tokens.createAccessToken(user.getId());
+        return user;
     }
 
     public Optional<AppUser> findByEmail(String email) {
