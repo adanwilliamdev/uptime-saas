@@ -8,7 +8,7 @@ COPY src ./src
 RUN mvn -B -Pproduction -DskipTests clean package
 
 # --- runtime ---
-FROM eclipse-temurin:21-jre
+FROM eclipse-temurin:24-jre
 RUN groupadd --system app && useradd --system --gid app --home-dir /app app
 WORKDIR /app
 COPY --from=build /workspace/target/uptime-saas-*.jar app.jar
