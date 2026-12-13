@@ -14,7 +14,7 @@ Desenvolvida integralmente em **Java 21**, incluindo backend e frontend, com foc
 - 🔔 **Sistema de notificações:** alertas por webhook (Slack/Discord) e e-mail via SMTP.
 - 📊 **Histórico e indicadores:** uptime, latência média, percentil p95 e histórico de verificações.
 - ⚡ **Atualização em tempo real:** sincronização automática do dashboard utilizando Vaadin Push.
-- 📈 **Observabilidade:** métricas Prometheus em `/metrics` e verificação de saúde em `/health`.
+- 📈 **Observabilidade:** métricas Prometheus em `/metrics` e verificação de saúde em `/health` (porta de gerenciamento 8081).
 - 🗄️ **Persistência e versionamento:** PostgreSQL com migrations gerenciadas pelo Flyway.
 
 ## 🧩 Stack Tecnológica
@@ -62,7 +62,7 @@ src/main/java
     │
     ├── service/
     │   ├── CheckRecorder, MonitorCheckRunner, MonitorScheduler, DueTracker
-    │   ├── SafeHttpChecker, SafeHttp, UrlGuard (checagem HTTP com proteção SSRF e DNS validado)
+    │   ├── JdkHttpChecker, UrlGuard     (checagem HTTP com proteção SSRF)
     │   ├── NotificationService, MonitorEvents, UptimeMetrics
     │   ├── MonitorService, UserService, TokenService
     │   ├── LoginAttemptService          (anti força bruta)
@@ -82,24 +82,19 @@ src/main/java
 
 ### 1. Iniciar o banco de dados
 
-O `docker compose` exige as variáveis de `infra/.env` (sem valores padrão):
-
 ```bash
-cp infra/.env.example infra/.env
-# edite infra/.env: para desenvolvimento local use POSTGRES_PASSWORD=uptime_secret
-# e preencha SECRET_KEY (openssl rand -base64 48)
 docker compose -f infra/docker-compose.yml up -d db
 ```
 
 ### 2. Executar a aplicação
 
+Para desenvolvimento local use o profile `dev` (traz uma chave JWT e senha de banco *somente de desenvolvimento*):
+
 ```bash
-mvn spring-boot:run
+mvn spring-boot:run -Dspring-boot.run.profiles=dev
 ```
 
-O `pom.xml` executa este comando com o **profile `dev`** (`application-dev.properties`), que aceita
-uma chave JWT e uma senha de banco de exemplo apenas para desenvolvimento local. Fora do profile
-`dev`/`test` a aplicação **não inicia** sem `SECRET_KEY` e `DATABASE_PASSWORD` fortes e exclusivos.
+> Sem o profile `dev`, a aplicação **recusa subir** se `SECRET_KEY` ou `DATABASE_PASSWORD` estiverem ausentes ou com valores de exemplo.
 
 ### 3. Acessar o sistema
 
@@ -115,16 +110,15 @@ Crie sua conta e cadastre o primeiro endpoint para iniciar o monitoramento.
 mvn -Pproduction clean package
 ```
 
-Executar o JAR:
+Executar o JAR (defina `SECRET_KEY` e `DATABASE_PASSWORD`):
 
 ```bash
-export SECRET_KEY="$(openssl rand -base64 48)"
-export DATABASE_PASSWORD="<senha forte do banco>"
-export METRICS_PASSWORD="<senha de /metrics>"   # opcional; sem ela /metrics fica bloqueado
-java -jar target/uptime-saas-2.0.0.jar
+SECRET_KEY="$(openssl rand -base64 48)" DATABASE_PASSWORD=... java -jar target/uptime-saas-2.0.0.jar
 ```
 
 ### Executar com Docker
+
+Copie `infra/.env.example` para `infra/.env` e preencha `POSTGRES_PASSWORD` e `SECRET_KEY` (o compose não sobe sem eles).
 
 ```bash
 docker compose -f infra/docker-compose.yml --profile app up --build
@@ -136,6 +130,12 @@ docker compose -f infra/docker-compose.yml --profile app up --build
 mvn test
 ```
 
+Os testes de integração sobem um PostgreSQL real via Testcontainers, então precisam de **Docker** em execução.
+
+```bash
+# (cobertura: target/site/jacoco/index.html após `mvn verify`)
+```
+
 ## 🔧 Configuração
 
 A aplicação utiliza variáveis de ambiente para configuração:
@@ -144,15 +144,14 @@ A aplicação utiliza variáveis de ambiente para configuração:
 |---|---|---|
 | `DATABASE_URL` | `jdbc:postgresql://127.0.0.1:5433/uptime_db` | URL de conexão JDBC |
 | `DATABASE_USER` | `uptime` | Usuário do banco |
-| `DATABASE_PASSWORD` | — (obrigatório) | Senha do banco; padrões/fracas são recusadas fora de dev/test |
-| `SECRET_KEY` | — (obrigatório) | Chave de assinatura JWT (mínimo 32 caracteres); valores de exemplo são recusados fora de dev/test |
-| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do access token |
-| `REFRESH_TOKEN_EXPIRE_DAYS` | `30` | Validade do refresh token |
-| `JWT_ISSUER` / `JWT_AUDIENCE` | `uptime-saas` / `uptime-saas-api` | Claims `iss`/`aud` emitidas e exigidas pela API |
-| `METRICS_USER` / `METRICS_PASSWORD` | `prometheus` / — | HTTP Basic de `/metrics`; sem senha o endpoint fica bloqueado |
-| `REGISTER_MAX_PER_IP` / `REGISTER_WINDOW_MINUTES` | `5` / `60` | Cadastros permitidos por IP na janela (`0` = sem limite) |
-| `LOGIN_IP_MAX_FAILURES` / `LOGIN_IP_WINDOW_MINUTES` | `20` / `15` | Falhas de login por IP antes do bloqueio (`0` = sem limite) |
-| `SERVER_FORWARD_HEADERS_STRATEGY` | `none` | Use `native` atrás de proxy reverso confiável, para os limites usarem o IP real |
+| `DATABASE_PASSWORD` | — (obrigatória fora do profile `dev`) | Senha do banco |
+| `SECRET_KEY` | — (obrigatória fora do profile `dev`) | Chave de assinatura JWT (mínimo 32 caracteres) |
+| `JWT_ISSUER` | `uptime-saas` | Claim `iss` emitida e validada nos tokens |
+| `MANAGEMENT_PORT` | `8081` | Porta de `/health` e `/metrics` (não publique na internet) |
+| `REFRESH_TOKEN_EXPIRE_DAYS` | `14` | Validade do refresh token |
+| `ACCESS_TOKEN_EXPIRE_MINUTES` | `15` | Validade do access token (JWT) |
+| `EVENTS_PG_NOTIFY_ENABLED` | `true` | Difunde eventos do dashboard entre instâncias |
+| `AUTH_REQUESTS_PER_MINUTE` | `20` | POSTs por IP/minuto em login e cadastro (`0` = sem limite) |
 | `SCHEDULER_TICK_SECONDS` | `5` | Intervalo de execução do scheduler |
 | `NOTIFY_HTTP_TIMEOUT_SECONDS` | `5` | Timeout das notificações HTTP |
 | `SMTP_FROM` | `uptime-saas@localhost` | Endereço remetente |
@@ -178,9 +177,7 @@ A aplicação disponibiliza endpoints REST versionados em `/api/v1`.
 | Método | Endpoint | Descrição |
 |---|---|---|
 | POST | `/api/v1/auth/register` | Cadastro de usuário |
-| POST | `/api/v1/auth/login` | Autenticação; retorna `access_token`, `refresh_token` e `expires_in` |
-| POST | `/api/v1/auth/refresh` | Troca um refresh token por um novo par de tokens (rotação) |
-| POST | `/api/v1/auth/logout` | Revoga o refresh token informado |
+| POST | `/api/v1/auth/login` | Autenticação e geração de token |
 | GET | `/api/v1/auth/me` | Consultar usuário autenticado |
 
 ### Monitores
@@ -205,8 +202,8 @@ A aplicação disponibiliza endpoints REST versionados em `/api/v1`.
 
 | Endpoint | Descrição |
 |---|---|
-| `/health` | Verificação de saúde da aplicação |
-| `/metrics` | Métricas para Prometheus (HTTP Basic; veja `METRICS_PASSWORD`) |
+| `:8081/health` | Verificação de saúde da aplicação |
+| `:8081/metrics` | Métricas para Prometheus |
 
 **Autenticação da API:**
 
@@ -237,18 +234,23 @@ O sistema acompanha indicadores importantes para análise de disponibilidade e d
 - **Uptime:** percentual de disponibilidade de cada endpoint.
 - **Latência média:** tempo médio de resposta das verificações.
 - **P95:** percentil 95 da latência.
-- **Status HTTP:** comparação entre o código recebido com o esperado para o monitor.
+- **Método e palavra-chave:** `http_method` (`GET`/`HEAD`) e `expected_keyword` (o corpo, até 1 MiB, precisa conter o texto; exige `GET`).
+- **Notificações:** webhook em formato nativo para Slack, Discord e Telegram (JSON genérico nos demais) e e-mail. Alertas que falham são reenviados (backoff de 2 a 30 min, até 5 tentativas).
+- **Status HTTP:** comparação entre o código recebido com o esperado para o monitor. Se o esperado for 3xx, o redirect não é seguido.
 
 ## 🛡️ Segurança
 
-- **Segredos obrigatórios:** `SECRET_KEY` e `DATABASE_PASSWORD` não têm valor padrão. Fora dos profiles `dev` e `test`, a aplicação não inicia se estiverem ausentes, se a chave tiver menos de 32 caracteres ou se forem valores de exemplo/fracos. O `docker-compose` também exige `POSTGRES_PASSWORD` e `SECRET_KEY`. O Postgres do compose escuta apenas em `127.0.0.1`.
-- **JWT:** access token curto (15 min), com `iss`, `aud` e `jti`; a API rejeita tokens sem o emissor/audiência esperados. A renovação usa **refresh tokens opacos** (256 bits, guardados só como hash SHA-256), **rotacionados a cada uso**: reapresentar um refresh token já usado revoga todas as sessões do usuário. `POST /auth/logout` revoga o token. Access tokens já emitidos não são revogáveis (são stateless) e expiram sozinhos em até `ACCESS_TOKEN_EXPIRE_MINUTES`.
-- **`/metrics`:** exige HTTP Basic (`METRICS_USER`/`METRICS_PASSWORD`, credenciais independentes dos usuários do sistema); sem senha configurada o endpoint fica bloqueado. No Prometheus, use `basic_auth`. `/health` continua público.
-- **Proteção SSRF:** por padrão, monitores e webhooks que apontem para `localhost`, IPs privados, link-local (ex.: `169.254.169.254`) ou CGNAT são rejeitados no cadastro e novamente a cada checagem (incluindo cada redirect, seguido manualmente, até 5 saltos). **DNS rebinding:** o cliente HTTP (OkHttp) usa um resolvedor próprio que valida os IPs no momento da conexão e conecta exatamente a eles, sem segunda resolução; proxies são ignorados e o TLS continua validando certificado e SNI pelo nome do host. Para monitorar serviços da rede interna em uma instalação própria, use `ALLOW_PRIVATE_TARGETS=true`.
-- **Força bruta e abuso:** após `LOGIN_MAX_FAILURES` falhas, o e-mail fica bloqueado por `LOGIN_LOCK_MINUTES` (HTTP 429). Além disso, a API limita **por IP** os cadastros e as falhas de login. A comparação de senha é feita mesmo para e-mails inexistentes, para o tempo de resposta não revelar se a conta existe. Os contadores são em memória, por instância; atrás de proxy reverso defina `SERVER_FORWARD_HEADERS_STRATEGY=native`.
-- **Limitações conhecidas:** não há verificação de e-mail no cadastro, então `register` ainda informa quando o e-mail já existe; o formulário de login da interface web é protegido apenas pelo bloqueio por e-mail (não pelo limite por IP).
+- **Proteção SSRF:** por padrão, monitores e webhooks que apontem para `localhost`, IPs privados, link-local (ex.: `169.254.169.254`) ou CGNAT são rejeitados no cadastro e novamente a cada checagem (incluindo cada redirect, que é seguido manualmente, até 5 saltos). Para monitorar serviços da rede interna em uma instalação própria, use `ALLOW_PRIVATE_TARGETS=true`. *Limitação:* há uma pequena janela de DNS rebinding entre a validação e a conexão; em ambientes de alto risco, complemente com regras de egress no firewall.
+- **Força bruta:** após `LOGIN_MAX_FAILURES` falhas, o e-mail fica bloqueado por `LOGIN_LOCK_MINUTES` (HTTP 429 na API). O contador é em memória, por instância.
 - **Limites por conta:** `MAX_MONITORS_PER_USER` evita abuso de recursos.
+- **Segredos:** `SECRET_KEY` e a senha do banco são obrigatórias; fora dos profiles `dev`/`test` a aplicação **falha na inicialização** se estiverem ausentes, fracas ou com valor de exemplo (veja `infra/.env.example`). O Postgres do `docker-compose` escuta apenas em `127.0.0.1`.
+- **Rate limit por IP:** `AUTH_REQUESTS_PER_MINUTE` limita login e cadastro por IP (HTTP 429). Atrás de proxy reverso, configure `server.forward-headers-strategy=native` para enxergar o IP real.
+- **JWT:** os tokens carregam e validam `iss` (`JWT_ISSUER`). Ainda não há refresh token nem revogação.
+- **`/health` e `/metrics`** ficam em porta separada (`MANAGEMENT_PORT`, padrão 8081), que o compose não publica. Aponte o Prometheus para essa porta pela rede interna.
+- **Várias instâncias:** o agendamento é feito no banco (`next_check_at` + `FOR UPDATE SKIP LOCKED`), o reenvio de alertas usa reivindicação atômica e o dashboard recebe eventos de todas as instâncias via PostgreSQL `LISTEN/NOTIFY`. Ainda são **por instância** (em memória): o limite de tentativas de login e o rate limit por IP.
+- **Anti-SSRF / DNS rebinding:** as checagens e webhooks usam um cliente HTTP cujo resolvedor DNS valida todos os IPs e conecta exatamente neles (sem segunda resolução). Redirects são revalidados a cada salto.
+- **Refresh token:** `POST /api/v1/auth/refresh` troca um refresh token por um novo par (rotação); reapresentar um token já usado revoga todos os tokens do usuário. `POST /api/v1/auth/logout` revoga o token. O access token (JWT, 15 min por padrão) segue stateless: a revogação vale a partir do próximo refresh.
 
 ## 🗄️ Retenção de dados
 
-Uma rotina diária (03:17) remove checagens com mais de `RETENTION_DAYS` dias. Consultas de uptime com janela maior que a retenção refletem apenas o período mantido.
+Uma rotina diária (03:17) remove, em lotes de 5.000 linhas, as checagens com mais de `RETENTION_DAYS` dias. Consultas de uptime com janela maior que a retenção refletem apenas o período mantido.
