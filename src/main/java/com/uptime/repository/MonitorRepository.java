@@ -1,5 +1,6 @@
 package com.uptime.repository;
 
+import java.time.Instant;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
@@ -17,6 +18,16 @@ public interface MonitorRepository extends JpaRepository<Monitor, UUID> {
     Optional<Monitor> findByIdAndUserId(UUID id, UUID userId);
 
     List<Monitor> findByActiveTrue();
+
+    /**
+     * Seleciona monitores vencidos travando as linhas ({@code FOR UPDATE SKIP LOCKED}): instâncias
+     * concorrentes recebem conjuntos disjuntos. Deve rodar dentro de uma transação.
+     */
+    @Query(value = "select * from monitors where is_active = true "
+            + "and (next_check_at is null or next_check_at <= :now) "
+            + "order by next_check_at asc nulls first limit :limit for update skip locked",
+            nativeQuery = true)
+    List<Monitor> claimDue(@Param("now") Instant now, @Param("limit") int limit);
 
     long countByUserId(UUID userId);
 
