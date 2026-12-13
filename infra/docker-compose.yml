@@ -5,7 +5,7 @@ services:
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-uptime}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD em infra/.env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD em infra/.env (veja infra/.env.example)}
       POSTGRES_DB: ${POSTGRES_DB:-uptime_db}
     ports:
       # apenas localhost: o banco não deve ficar exposto na rede
@@ -30,12 +30,21 @@ services:
       DATABASE_URL: jdbc:postgresql://db:5432/${POSTGRES_DB:-uptime_db}
       DATABASE_USER: ${POSTGRES_USER:-uptime}
       DATABASE_PASSWORD: ${POSTGRES_PASSWORD:?Defina POSTGRES_PASSWORD em infra/.env}
-      # Obrigatória (>= 32 caracteres); gere com: openssl rand -base64 48 (veja infra/.env.example)
-      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY em infra/.env}
+      # Obrigatório e sem valor padrão: gere com `openssl rand -base64 48` (>= 32 caracteres)
+      SECRET_KEY: ${SECRET_KEY:?Defina SECRET_KEY em infra/.env (openssl rand -base64 48)}
+      # /metrics usa HTTP Basic; sem METRICS_PASSWORD o endpoint fica bloqueado
+      METRICS_USER: ${METRICS_USER:-prometheus}
+      METRICS_PASSWORD: ${METRICS_PASSWORD:-}
+      # Atrás de proxy reverso confiável, use 'native' para que o IP real do cliente seja usado nos limites
+      SERVER_FORWARD_HEADERS_STRATEGY: ${SERVER_FORWARD_HEADERS_STRATEGY:-none}
     ports:
-      # Só a 8080 é publicada. /health e /metrics ficam na 8081 (rede interna do compose).
       - "8080:8080"
-    # O healthcheck vem do HEALTHCHECK do Dockerfile.
+    healthcheck:
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/8080 && printf 'GET /health HTTP/1.0\\r\\n\\r\\n' >&3 && head -n1 <&3 | grep -q ' 200'"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 60s
     profiles: ["app"]
 
 volumes:
