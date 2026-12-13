@@ -1,8 +1,7 @@
 package com.uptime.service;
 
-import java.util.Set;
+import java.util.List;
 import java.util.UUID;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -12,55 +11,56 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
 
-import com.uptime.domain.Monitor;
-import com.uptime.repository.MonitorRepository;
-
 import jakarta.annotation.PreDestroy;
 
-/** Em cada "tick" curto, dispara (em threads virtuais) as checagens dos monitores vencidos. */
+/**
+ * Em cada "tick" curto, reivindica no banco os monitores vencidos ({@link MonitorClaimService}) e
+ * dispara as checagens em threads virtuais. Não guarda estado em memória: pode haver várias
+ * instâncias da aplicação sem duplicar checagens nem alertas.
+ */
 @Component
 @ConditionalOnProperty(name = "uptime.scheduler.enabled", havingValue = "true", matchIfMissing = true)
 public class MonitorScheduler {
 
     private static final Logger log = LoggerFactory.getLogger(MonitorScheduler.class);
+    private static final int CLAIM_BATCH = 200;
+    private static final int MAX_BATCHES_PER_TICK = 10;
 
-    private final MonitorRepository monitors;
+    private final MonitorClaimService claims;
     private final MonitorCheckRunner runner;
-    private final DueTracker tracker = new DueTracker();
-    private final Set<UUID> running = ConcurrentHashMap.newKeySet();
     private final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
 
-    public MonitorScheduler(MonitorRepository monitors, MonitorCheckRunner runner) {
-        this.monitors = monitors;
+    public MonitorScheduler(MonitorClaimService claims, MonitorCheckRunner runner) {
+        this.claims = claims;
         this.runner = runner;
     }
 
     @Scheduled(fixedDelayString = "PT${uptime.scheduler.tick-seconds:5}S", initialDelayString = "PT5S")
     public void tick() {
         try {
-            for (Monitor monitor : tracker.due(monitors.findByActiveTrue(), System.nanoTime())) {
-                UUID id = monitor.getId();
-                if (!running.add(id)) {
-                    continue; // checagem anterior ainda em andamento
-                }
-                try {
-                    executor.submit(() -> {
-                        try {
-                            runner.run(id);
-                        } catch (RuntimeException e) {
-                            log.error("Falha na checagem do monitor {}", id, e);
-                        } finally {
-                            running.remove(id);
-                        }
-                    });
-                } catch (RuntimeException e) {
-                    running.remove(id);
-                    tracker.release(id);
-                    log.error("Falha ao agendar checagem do monitor {}", id, e);
+            for (int batch = 0; batch < MAX_BATCHES_PER_TICK; batch++) {
+                List<UUID> ids = claims.claimDue(CLAIM_BATCH);
+                ids.forEach(this::submit);
+                if (ids.size() < CLAIM_BATCH) {
+                    break;
                 }
             }
         } catch (RuntimeException e) {
             log.error("Erro no loop do scheduler", e); // o scheduler nunca deve morrer por erro pontual
+        }
+    }
+
+    private void submit(UUID id) {
+        try {
+            executor.submit(() -> {
+                try {
+                    runner.run(id);
+                } catch (RuntimeException e) {
+                    log.error("Falha na checagem do monitor {}", id, e);
+                }
+            });
+        } catch (RuntimeException e) {
+            log.error("Falha ao agendar checagem do monitor {}", id, e);
         }
     }
 
