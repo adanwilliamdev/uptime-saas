@@ -132,6 +132,8 @@ mvn test
 
 Os testes de integração sobem um PostgreSQL real via Testcontainers, então precisam de **Docker** em execução.
 
+> Se aparecer `client version 1.32 is too old` (Docker Engine 29+), crie `~/.docker-java.properties` (no Windows: `%USERPROFILE%\.docker-java.properties`) com a linha `api.version=1.44`.
+
 ```bash
 # (cobertura: target/site/jacoco/index.html após `mvn verify`)
 ```
