@@ -13,7 +13,7 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 
 /**
- * Limite por IP (janela fixa de 1 minuto) para POST em /api/v1/auth/login e /api/v1/auth/register.
+ * Limite por IP (janela fixa de 1 minuto) para POST em /api/v1/auth/login, /register e /refresh.
  * Em memória, por instância. Atrás de proxy reverso, configure {@code server.forward-headers-strategy}
  * para que {@code getRemoteAddr()} reflita o cliente real.
  */
@@ -50,7 +50,8 @@ public class IpRateLimitFilter extends OncePerRequestFilter {
             return true;
         }
         String path = request.getRequestURI();
-        return !(path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register"));
+        return !(path.equals("/api/v1/auth/login") || path.equals("/api/v1/auth/register")
+                || path.equals("/api/v1/auth/refresh"));
     }
 
     @Override
