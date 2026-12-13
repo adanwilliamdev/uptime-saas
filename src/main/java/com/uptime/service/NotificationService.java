@@ -1,11 +1,8 @@
 package com.uptime.service;
 
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
 import java.util.Map;
+import java.util.concurrent.TimeUnit;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -16,6 +13,13 @@ import org.springframework.stereotype.Service;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.uptime.config.UptimeProperties;
+
+import okhttp3.Call;
+import okhttp3.MediaType;
+import okhttp3.OkHttpClient;
+import okhttp3.Request;
+import okhttp3.RequestBody;
+import okhttp3.Response;
 
 /**
  * Notificações de incidentes (abertura e resolução): webhook (Slack/Discord) e e-mail (SMTP).
@@ -33,7 +37,7 @@ public class NotificationService {
     private final ObjectMapper mapper;
     private final ObjectProvider<JavaMailSender> mailSender;
     private final UrlGuard guard;
-    private final HttpClient client = HttpClient.newHttpClient();
+    private final OkHttpClient client;
 
     public NotificationService(UptimeProperties props, UptimeMetrics metrics, ObjectMapper mapper,
                                ObjectProvider<JavaMailSender> mailSender, UrlGuard guard) {
@@ -42,6 +46,7 @@ public class NotificationService {
         this.mapper = mapper;
         this.mailSender = mailSender;
         this.guard = guard;
+        this.client = SafeHttp.client(guard); // DNS validado no connect; sem redirects
     }
 
     public void notify(EventKind event, String monitorName, String monitorUrl,
@@ -69,19 +74,18 @@ public class NotificationService {
             String json = mapper.writeValueAsString(Map.of(
                     "text", message, "content", message,
                     "event", event.name().toLowerCase(), "monitor", name));
-            HttpRequest request = HttpRequest.newBuilder(URI.create(webhookUrl))
-                    .timeout(Duration.ofSeconds(props.notifications().httpTimeoutSeconds()))
-                    .header("Content-Type", "application/json")
-                    .POST(HttpRequest.BodyPublishers.ofString(json))
+            Request request = new Request.Builder()
+                    .url(webhookUrl)
+                    .post(RequestBody.create(json, MediaType.get("application/json")))
                     .build();
-            HttpResponse<Void> response = client.send(request, HttpResponse.BodyHandlers.discarding());
-            if (response.statusCode() >= 400) {
-                throw new IllegalStateException("HTTP " + response.statusCode());
+            Call call = client.newCall(request);
+            call.timeout().timeout(props.notifications().httpTimeoutSeconds(), TimeUnit.SECONDS);
+            try (Response response = call.execute()) {
+                if (response.code() >= 400) {
+                    throw new IllegalStateException("HTTP " + response.code());
+                }
             }
             metrics.notification("webhook", true);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            metrics.notification("webhook", false);
         } catch (Exception e) {
             metrics.notification("webhook", false);
             log.warn("Falha ao enviar webhook de incidente ({}): {}", name, e.toString());
