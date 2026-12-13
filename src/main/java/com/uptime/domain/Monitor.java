@@ -3,6 +3,8 @@ package com.uptime.domain;
 import java.time.Instant;
 import java.util.UUID;
 
+import org.hibernate.annotations.DynamicUpdate;
+
 import jakarta.persistence.Column;
 import jakarta.persistence.Entity;
 import jakarta.persistence.GeneratedValue;
@@ -11,6 +13,7 @@ import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
 @Entity
+@DynamicUpdate
 @Table(name = "monitors")
 public class Monitor {
 
@@ -65,6 +68,17 @@ public class Monitor {
     @Column(name = "notify_email", length = 255)
     private String notifyEmail;
 
+    /** Próxima checagem devida (null = imediatamente). Avançado ao "reivindicar" o monitor no agendador. */
+    @Column(name = "next_check_at")
+    private Instant nextCheckAt;
+
+    @Column(name = "http_method", nullable = false, length = 10)
+    private String httpMethod = "GET";
+
+    /** Se preenchida, a resposta (GET) precisa conter este texto para o monitor ser considerado "up". */
+    @Column(name = "expected_keyword", length = 200)
+    private String expectedKeyword;
+
     protected Monitor() {
     }
 
@@ -112,6 +126,12 @@ public class Monitor {
     public void setLastCheckedAt(Instant lastCheckedAt) { this.lastCheckedAt = lastCheckedAt; }
     public String getNotifyWebhookUrl() { return notifyWebhookUrl; }
     public void setNotifyWebhookUrl(String v) { this.notifyWebhookUrl = v; }
+    public Instant getNextCheckAt() { return nextCheckAt; }
+    public void setNextCheckAt(Instant nextCheckAt) { this.nextCheckAt = nextCheckAt; }
+    public String getHttpMethod() { return httpMethod; }
+    public void setHttpMethod(String httpMethod) { this.httpMethod = httpMethod; }
+    public String getExpectedKeyword() { return expectedKeyword; }
+    public void setExpectedKeyword(String expectedKeyword) { this.expectedKeyword = expectedKeyword; }
     public String getNotifyEmail() { return notifyEmail; }
     public void setNotifyEmail(String v) { this.notifyEmail = v; }
 }
