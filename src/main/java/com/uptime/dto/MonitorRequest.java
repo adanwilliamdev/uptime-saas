@@ -37,5 +37,16 @@ public record MonitorRequest(
         String notifyWebhookUrl,
 
         @Email(message = "E-mail de alerta inválido") @Size(max = 255, message = "E-mail muito longo")
-        String notifyEmail) {
+        String notifyEmail,
+
+        @Pattern(regexp = "^(?i)(GET|HEAD)?$", message = "Método HTTP deve ser GET ou HEAD")
+        String httpMethod,
+
+        @Size(max = 200, message = "Palavra-chave muito longa (máx. 200)")
+        String expectedKeyword) {
+
+    /** Compatibilidade: sem método HTTP nem palavra-chave (GET, sem verificação de corpo). */
+    public MonitorRequest(String name, String url, Integer intervalSeconds, Integer timeoutSeconds, Integer expectedStatusCode, Boolean isActive, Integer failureThreshold, String notifyWebhookUrl, String notifyEmail) {
+        this(name, url, intervalSeconds, timeoutSeconds, expectedStatusCode, isActive, failureThreshold, notifyWebhookUrl, notifyEmail, null, null);
+    }
 }
