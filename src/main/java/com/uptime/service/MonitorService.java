@@ -3,11 +3,10 @@ package com.uptime.service;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.UUID;
 
 import org.springframework.data.domain.PageRequest;
@@ -66,6 +65,18 @@ public class MonitorService {
                 .orElseThrow(() -> new ApiException(HttpStatus.NOT_FOUND, "Monitor não encontrado"));
     }
 
+    private static String normalizeMethod(String method) {
+        return method == null || method.isBlank() ? null : method.trim().toUpperCase(Locale.ROOT);
+    }
+
+    /** Palavra-chave exige ler o corpo, o que só faz sentido com GET. */
+    private static void validateCheckOptions(String method, String keyword) {
+        if (keyword != null && !"GET".equals(method)) {
+            throw new ApiException(HttpStatus.UNPROCESSABLE_ENTITY,
+                    "A verificação de palavra-chave exige o método GET");
+        }
+    }
+
     private static String blankToNull(String s) {
         return s == null || s.isBlank() ? null : s.trim();
     }
@@ -82,7 +93,12 @@ public class MonitorService {
             throw new ApiException(HttpStatus.FORBIDDEN, "Limite de " + max + " monitores por conta atingido");
         }
         validateTargets(r.url(), r.notifyWebhookUrl());
+        String method = normalizeMethod(r.httpMethod());
+        String keyword = blankToNull(r.expectedKeyword());
+        validateCheckOptions(method == null ? "GET" : method, keyword);
         Monitor m = new Monitor(userId, r.name().trim(), r.url().trim());
+        if (method != null) m.setHttpMethod(method);
+        m.setExpectedKeyword(keyword);
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
         if (r.timeoutSeconds() != null) m.setTimeoutSeconds(r.timeoutSeconds());
         if (r.expectedStatusCode() != null) m.setExpectedStatusCode(r.expectedStatusCode());
@@ -97,12 +113,30 @@ public class MonitorService {
     public MonitorResponse update(UUID userId, UUID monitorId, MonitorUpdateRequest r) {
         Monitor m = owned(userId, monitorId);
         validateTargets(r.url(), r.notifyWebhookUrl());
+        String newMethod = normalizeMethod(r.httpMethod());
+        String effectiveMethod = newMethod != null ? newMethod : m.getHttpMethod();
+        String effectiveKeyword = r.expectedKeyword() != null ? blankToNull(r.expectedKeyword()) : m.getExpectedKeyword();
+        validateCheckOptions(effectiveMethod, effectiveKeyword);
+        m.setHttpMethod(effectiveMethod);
+        m.setExpectedKeyword(effectiveKeyword);
         if (r.name() != null) m.setName(r.name().trim());
-        if (r.url() != null) m.setUrl(r.url().trim());
+        if (r.url() != null && !r.url().trim().equals(m.getUrl())) {
+            m.setUrl(r.url().trim());
+            // histórico de estado pertence à URL antiga: recomeça do zero
+            m.setConsecutiveFailures(0);
+            m.setConsecutiveSuccesses(0);
+            m.setLastStatus(null);
+            m.setNextCheckAt(null); // checa a nova URL já no próximo tick
+        }
         if (r.intervalSeconds() != null) m.setIntervalSeconds(r.intervalSeconds());
         if (r.timeoutSeconds() != null) m.setTimeoutSeconds(r.timeoutSeconds());
         if (r.expectedStatusCode() != null) m.setExpectedStatusCode(r.expectedStatusCode());
-        if (r.isActive() != null) m.setActive(r.isActive());
+        if (r.isActive() != null) {
+            if (r.isActive() && !m.isActive()) {
+                m.setNextCheckAt(null); // reativado: vence imediatamente
+            }
+            m.setActive(r.isActive());
+        }
         if (r.failureThreshold() != null) m.setFailureThreshold(r.failureThreshold());
         if (r.notifyWebhookUrl() != null) m.setNotifyWebhookUrl(blankToNull(r.notifyWebhookUrl()));
         if (r.notifyEmail() != null) m.setNotifyEmail(blankToNull(r.notifyEmail()));
@@ -137,41 +171,38 @@ public class MonitorService {
                 round(pct, 3), round(avg == null ? 0.0 : avg, 2));
     }
 
-    /** Série histórica agregada em buckets, para gráficos de disponibilidade e latência. */
+    /** Série histórica agregada em buckets (a agregação roda no banco), para gráficos de disponibilidade e latência. */
     @Transactional(readOnly = true)
     public MonitorHistory history(UUID userId, UUID monitorId, int hours, int bucketMinutes) {
         owned(userId, monitorId);
         Instant since = Instant.now().minus(Duration.ofHours(hours));
-        long bucketMillis = Duration.ofMinutes(bucketMinutes).toMillis();
-
-        Map<Long, List<double[]>> buckets = new TreeMap<>(); // índice -> [up(1/0), latência]
-        for (Object[] row : pingLogs.series(monitorId, since)) {
-            Instant createdAt = (Instant) row[0];
-            boolean up = (Boolean) row[1];
-            double latency = ((Number) row[2]).doubleValue();
-            long index = Duration.between(since, createdAt).toMillis() / bucketMillis;
-            buckets.computeIfAbsent(index, k -> new ArrayList<>()).add(new double[] {up ? 1 : 0, latency});
-        }
-
         List<HistoryBucket> result = new ArrayList<>();
-        for (Map.Entry<Long, List<double[]>> e : buckets.entrySet()) {
-            List<double[]> entries = e.getValue();
-            int total = entries.size();
-            int upCount = (int) entries.stream().filter(x -> x[0] == 1).count();
-            List<Double> latencies = new ArrayList<>(entries.stream().filter(x -> x[0] == 1).map(x -> x[1]).toList());
-            Collections.sort(latencies);
-            double avg = latencies.isEmpty() ? 0.0 : latencies.stream().mapToDouble(Double::doubleValue).sum() / latencies.size();
-            double p95 = 0.0;
-            if (!latencies.isEmpty()) {
-                int idx = (int) (latencies.size() * 0.95) - 1;
-                if (idx < 0) idx += latencies.size();
-                p95 = latencies.get(Math.max(0, idx));
-            }
-            Instant bucketStart = since.plusMillis(e.getKey() * bucketMillis);
-            result.add(new HistoryBucket(bucketStart, total, upCount,
+        for (Object[] row : pingLogs.historyBuckets(monitorId, since, bucketMinutes)) {
+            int total = ((Number) row[1]).intValue();
+            int upCount = ((Number) row[2]).intValue();
+            double avg = ((Number) row[3]).doubleValue();
+            double p95 = ((Number) row[4]).doubleValue();
+            result.add(new HistoryBucket(toInstant(row[0]), total, upCount,
                     round(total > 0 ? (double) upCount / total * 100.0 : 0.0, 2), round(avg, 2), round(p95, 2)));
         }
         return new MonitorHistory(monitorId, bucketMinutes, hours, result);
+    }
+
+    /** Tipos que drivers/Hibernate podem devolver para timestamptz em consultas nativas. */
+    private static Instant toInstant(Object value) {
+        if (value instanceof Instant i) {
+            return i;
+        }
+        if (value instanceof java.time.OffsetDateTime o) {
+            return o.toInstant();
+        }
+        if (value instanceof java.sql.Timestamp t) {
+            return t.toInstant();
+        }
+        if (value instanceof java.util.Date d) {
+            return d.toInstant();
+        }
+        throw new IllegalStateException("Tipo de data inesperado: " + (value == null ? null : value.getClass()));
     }
 
     @Transactional(readOnly = true)
