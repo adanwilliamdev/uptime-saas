@@ -1,5 +1,5 @@
 -- Esquema inicial (usuários, monitores, logs de ping e incidentes).
--- SQL portável entre PostgreSQL (produção) e H2 em modo PostgreSQL (testes).
+-- SQL para PostgreSQL (produção e testes via Testcontainers).
 
 CREATE TABLE users (
     id UUID PRIMARY KEY,
