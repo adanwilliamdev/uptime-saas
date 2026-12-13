@@ -23,13 +23,15 @@ public record MonitorResponse(
         int consecutiveSuccesses,
         Boolean lastStatus,
         Instant lastCheckedAt,
-        String status) {
+        String status,
+        String httpMethod,
+        String expectedKeyword) {
 
     public static MonitorResponse from(Monitor m) {
         return new MonitorResponse(m.getId(), m.getUserId(), m.getName(), m.getUrl(),
                 m.getIntervalSeconds(), m.getTimeoutSeconds(), m.getExpectedStatusCode(), m.isActive(),
                 m.getFailureThreshold(), m.getNotifyWebhookUrl(), m.getNotifyEmail(), m.getCreatedAt(),
                 m.getConsecutiveFailures(), m.getConsecutiveSuccesses(), m.getLastStatus(),
-                m.getLastCheckedAt(), m.status());
+                m.getLastCheckedAt(), m.status(), m.getHttpMethod(), m.getExpectedKeyword());
     }
 }
