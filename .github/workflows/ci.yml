@@ -15,5 +15,35 @@ jobs:
           distribution: temurin
           java-version: "21"
           cache: maven
+      - name: Cache do frontend Vaadin
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.vaadin
+            node_modules
+          key: vaadin-${{ runner.os }}-${{ hashFiles('pom.xml') }}
+          restore-keys: vaadin-${{ runner.os }}-
+      # Os testes de integração usam Testcontainers (Postgres); o runner já tem Docker.
       - name: Build e testes
         run: mvn -B verify
+      - name: Relatório de cobertura (JaCoCo)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jacoco-report
+          path: target/site/jacoco
+          if-no-files-found: ignore
+
+  docker:
+    runs-on: ubuntu-latest
+    needs: test
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - name: Build da imagem (sem push)
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
