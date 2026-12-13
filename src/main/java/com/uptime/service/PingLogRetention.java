@@ -17,8 +17,6 @@ public class PingLogRetention {
 
     private static final Logger log = LoggerFactory.getLogger(PingLogRetention.class);
 
-    private static final int BATCH_SIZE = 5_000;
-
     private final PingLogRepository pingLogs;
     private final UptimeProperties props;
 
@@ -33,13 +31,7 @@ public class PingLogRetention {
         if (days <= 0) {
             return;
         }
-        Instant before = Instant.now().minus(Duration.ofDays(days));
-        long removed = 0;
-        int batch;
-        do {
-            batch = pingLogs.deleteBatchOlderThan(before, BATCH_SIZE); // uma transação por lote
-            removed += batch;
-        } while (batch == BATCH_SIZE && !Thread.currentThread().isInterrupted());
+        int removed = pingLogs.deleteOlderThan(Instant.now().minus(Duration.ofDays(days)));
         if (removed > 0) {
             log.info("Retenção: {} checagens com mais de {} dias removidas", removed, days);
         }
