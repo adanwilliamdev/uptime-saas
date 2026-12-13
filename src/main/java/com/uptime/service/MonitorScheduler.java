@@ -41,8 +41,7 @@ public class MonitorScheduler {
             for (Monitor monitor : tracker.due(monitors.findByActiveTrue(), System.nanoTime())) {
                 UUID id = monitor.getId();
                 if (!running.add(id)) {
-                    tracker.release(id); // checagem anterior ainda em andamento: tenta de novo no próximo tick
-                    continue;
+                    continue; // checagem anterior ainda em andamento
                 }
                 try {
                     executor.submit(() -> {
