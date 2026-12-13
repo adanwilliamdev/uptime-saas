@@ -24,6 +24,10 @@ jobs:
           key: vaadin-${{ runner.os }}-${{ hashFiles('pom.xml') }}
           restore-keys: vaadin-${{ runner.os }}-
       # Os testes de integração usam Testcontainers (Postgres); o runner já tem Docker.
+      # Docker Engine 29+ recusa clientes com API < 1.40, e o docker-java do Testcontainers 1.19
+      # negocia 1.32 por padrão. Fixamos a versão da API do cliente.
+      - name: Compatibilidade Testcontainers x Docker recente
+        run: echo "api.version=1.44" > ~/.docker-java.properties
       - name: Build e testes
         run: mvn -B verify
       - name: Relatório de cobertura (JaCoCo)
