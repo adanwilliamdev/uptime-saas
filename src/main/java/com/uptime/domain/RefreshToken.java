@@ -10,6 +10,7 @@ import jakarta.persistence.GenerationType;
 import jakarta.persistence.Id;
 import jakarta.persistence.Table;
 
+/** Refresh token opaco: só o hash SHA-256 é persistido. */
 @Entity
 @Table(name = "refresh_tokens")
 public class RefreshToken {
@@ -21,7 +22,6 @@ public class RefreshToken {
     @Column(name = "user_id", nullable = false)
     private UUID userId;
 
-    /** SHA-256 (hex) do token; o valor em claro nunca é persistido. */
     @Column(name = "token_hash", nullable = false, length = 64)
     private String tokenHash;
 
@@ -46,7 +46,9 @@ public class RefreshToken {
     public UUID getId() { return id; }
     public UUID getUserId() { return userId; }
     public String getTokenHash() { return tokenHash; }
-    public Instant getCreatedAt() { return createdAt; }
     public Instant getExpiresAt() { return expiresAt; }
     public Instant getRevokedAt() { return revokedAt; }
+    public void setRevokedAt(Instant revokedAt) { this.revokedAt = revokedAt; }
+    public boolean isRevoked() { return revokedAt != null; }
+    public boolean isExpired(Instant now) { return !now.isBefore(expiresAt); }
 }
