@@ -4,13 +4,14 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.security.SecureRandom;
+import java.time.Duration;
 import java.time.Instant;
-import java.time.temporal.ChronoUnit;
 import java.util.Base64;
 import java.util.HexFormat;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
+import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
@@ -19,74 +20,65 @@ import com.uptime.domain.RefreshToken;
 import com.uptime.repository.RefreshTokenRepository;
 
 /**
- * Refresh tokens opacos (256 bits aleatórios), guardados apenas como hash e rotacionados a cada uso.
- * Se um token já usado/revogado for apresentado de novo, assume-se vazamento e todas as sessões
- * do usuário são revogadas.
+ * Refresh tokens opacos com rotação: cada uso revoga o token e emite outro. Só o hash SHA-256 fica no
+ * banco. Se um token já revogado for reapresentado (indício de roubo), todos os tokens do usuário
+ * são revogados. Os access tokens (JWT) continuam stateless e curtos; a revogação vale a partir do
+ * próximo refresh.
  */
 @Service
 public class RefreshTokenService {
 
-    private static final SecureRandom RANDOM = new SecureRandom();
-
-    /** Resultado de uma rotação: o usuário dono do token e o novo refresh token em claro. */
-    public record Issued(UUID userId, String token) {
+    public record Rotation(UUID userId, String refreshToken) {
     }
 
+    private static final SecureRandom RANDOM = new SecureRandom();
+
     private final RefreshTokenRepository tokens;
-    private final UptimeProperties props;
+    private final Duration lifetime;
 
     public RefreshTokenService(RefreshTokenRepository tokens, UptimeProperties props) {
         this.tokens = tokens;
-        this.props = props;
+        this.lifetime = Duration.ofDays(Math.max(1, props.security().refreshTokenExpireDays()));
     }
 
-    /** Cria um novo refresh token para o usuário e devolve o valor em claro (só aparece aqui). */
     @Transactional
     public String issue(UUID userId) {
         byte[] bytes = new byte[32];
         RANDOM.nextBytes(bytes);
         String raw = Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-        Instant expiresAt = Instant.now().plus(props.security().refreshTokenExpireDays(), ChronoUnit.DAYS);
-        tokens.save(new RefreshToken(userId, hash(raw), expiresAt));
+        tokens.save(new RefreshToken(userId, hash(raw), Instant.now().plus(lifetime)));
         return raw;
     }
 
-    /**
-     * Consome o token e emite um novo. {@code noRollbackFor}: a revogação em massa por reuso
-     * precisa ser confirmada mesmo com a exceção 401.
-     */
+    /** Valida o token, revoga-o e emite um novo. A revogação por reuso persiste mesmo com a exceção. */
     @Transactional(noRollbackFor = ApiException.class)
-    public Issued rotate(String raw) {
-        RefreshToken current = raw == null ? null : tokens.findByTokenHash(hash(raw)).orElse(null);
-        if (current == null) {
-            throw invalid();
-        }
+    public Rotation rotate(String raw) {
         Instant now = Instant.now();
-        if (current.getRevokedAt() != null) {
-            tokens.revokeAllForUser(current.getUserId(), now); // reuso de token já consumido
-            throw invalid();
+        RefreshToken current = tokens.findByTokenHash(hash(raw))
+                .orElseThrow(() -> new ApiException(HttpStatus.UNAUTHORIZED, "Refresh token inválido"));
+        if (current.isRevoked()) {
+            tokens.revokeAllForUser(current.getUserId(), now); // reuso: derruba a família inteira
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Refresh token inválido");
         }
-        if (current.getExpiresAt().isBefore(now)) {
-            throw invalid();
+        if (current.isExpired(now)) {
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Refresh token expirado");
         }
         if (tokens.revokeIfActive(current.getId(), now) == 0) {
-            tokens.revokeAllForUser(current.getUserId(), now); // uso concorrente do mesmo token
-            throw invalid();
+            throw new ApiException(HttpStatus.UNAUTHORIZED, "Refresh token inválido"); // corrida: outro pedido venceu
         }
-        return new Issued(current.getUserId(), issue(current.getUserId()));
+        return new Rotation(current.getUserId(), issue(current.getUserId()));
     }
 
-    /** Logout: revoga o token informado (idempotente; tokens desconhecidos são ignorados). */
+    /** Logout: revoga o token informado. Idempotente e sem revelar se o token existia. */
     @Transactional
     public void revoke(String raw) {
-        if (raw == null) {
-            return;
-        }
         tokens.findByTokenHash(hash(raw)).ifPresent(t -> tokens.revokeIfActive(t.getId(), Instant.now()));
     }
 
-    private static ApiException invalid() {
-        return new ApiException(HttpStatus.UNAUTHORIZED, "Refresh token inválido ou expirado");
+    @Scheduled(cron = "${uptime.retention.cron:0 45 3 * * *}")
+    @Transactional
+    public void purgeExpired() {
+        tokens.deleteExpired(Instant.now().minus(Duration.ofDays(1)));
     }
 
     static String hash(String raw) {
