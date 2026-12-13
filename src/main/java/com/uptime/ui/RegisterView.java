@@ -4,7 +4,6 @@ import java.util.Set;
 
 import com.uptime.dto.RegisterRequest;
 import com.uptime.service.ApiException;
-import com.uptime.service.AuthRateLimiter;
 import com.uptime.service.UserService;
 import com.vaadin.flow.component.UI;
 import com.vaadin.flow.component.button.Button;
@@ -20,7 +19,6 @@ import com.vaadin.flow.component.textfield.PasswordField;
 import com.vaadin.flow.router.PageTitle;
 import com.vaadin.flow.router.Route;
 import com.vaadin.flow.router.RouterLink;
-import com.vaadin.flow.server.VaadinRequest;
 import com.vaadin.flow.server.auth.AnonymousAllowed;
 
 import jakarta.validation.ConstraintViolation;
@@ -31,7 +29,7 @@ import jakarta.validation.Validator;
 @AnonymousAllowed
 public class RegisterView extends VerticalLayout {
 
-    public RegisterView(UserService users, Validator validator, AuthRateLimiter rateLimiter) {
+    public RegisterView(UserService users, Validator validator) {
         setSizeFull();
         setAlignItems(FlexComponent.Alignment.CENTER);
         setJustifyContentMode(FlexComponent.JustifyContentMode.CENTER);
@@ -61,7 +59,6 @@ public class RegisterView extends VerticalLayout {
                 return;
             }
             try {
-                rateLimiter.checkRegister(clientIp());
                 users.register(request.email(), request.password());
             } catch (ApiException ex) {
                 error(ex.getMessage());
@@ -74,11 +71,6 @@ public class RegisterView extends VerticalLayout {
         });
 
         add(title, hint, email, password, submit, new RouterLink("Já tem conta? Entrar", LoginView.class));
-    }
-
-    private static String clientIp() {
-        VaadinRequest request = VaadinRequest.getCurrent();
-        return request == null ? null : request.getRemoteAddr();
     }
 
     private static void error(String message) {
