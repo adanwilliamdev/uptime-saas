@@ -9,6 +9,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.ValueSource;
 
+import com.uptime.service.BlockedHostException;
 import com.uptime.service.UnsafeUrlException;
 import com.uptime.service.UrlGuard;
 
@@ -49,5 +50,18 @@ class UrlGuardTest {
         UrlGuard open = new UrlGuard(true);
         assertThatCode(() -> open.checkSyntax("http://localhost:8080/health")).doesNotThrowAnyException();
         assertThatThrownBy(() -> open.checkSyntax("ftp://x.com")).isInstanceOf(UnsafeUrlException.class);
+    }
+
+    @Test
+    void resolvePublicBloqueiaNomesQueResolvemParaIpInterno() {
+        assertThatThrownBy(() -> guard.resolvePublic("localhost")).isInstanceOf(BlockedHostException.class);
+        assertThatThrownBy(() -> guard.resolvePublic("127.0.0.1")).isInstanceOf(BlockedHostException.class);
+        assertThatThrownBy(() -> guard.resolvePublic("169.254.169.254")).isInstanceOf(BlockedHostException.class);
+    }
+
+    @Test
+    void resolvePublicPermiteIpPublicoEAlvosPrivadosQuandoLiberado() throws Exception {
+        assertThatCode(() -> guard.resolvePublic("8.8.8.8")).doesNotThrowAnyException();
+        assertThatCode(() -> new UrlGuard(true).resolvePublic("127.0.0.1")).doesNotThrowAnyException();
     }
 }
