@@ -5,6 +5,7 @@ import java.util.UUID;
 /** O que aconteceu ao registrar uma checagem: nada, incidente aberto ou resolvido. */
 public record CheckOutcome(
         Kind kind,
+        UUID incidentId,
         UUID monitorId,
         UUID userId,
         String monitorName,
@@ -16,6 +17,6 @@ public record CheckOutcome(
     public enum Kind { NONE, OPENED, RESOLVED }
 
     public static CheckOutcome none() {
-        return new CheckOutcome(Kind.NONE, null, null, null, null, null, null, null);
+        return new CheckOutcome(Kind.NONE, null, null, null, null, null, null, null, null);
     }
 }
