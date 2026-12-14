@@ -17,6 +17,9 @@ public interface MonitorRepository extends JpaRepository<Monitor, UUID> {
 
     Optional<Monitor> findByIdAndUserId(UUID id, UUID userId);
 
+    /** Monitores exibidos na página de status pública do usuário. */
+    List<Monitor> findByUserIdAndPublicVisibleTrueOrderByNameAsc(UUID userId);
+
     List<Monitor> findByActiveTrue();
 
     /**

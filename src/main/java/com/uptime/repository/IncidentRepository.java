@@ -22,6 +22,11 @@ public interface IncidentRepository extends JpaRepository<Incident, UUID> {
 
     long countByResolvedAtIsNull();
 
+    /** Incidentes em andamento ou iniciados desde {@code since}, dos monitores informados (mais recentes primeiro). */
+    @Query("select i from Incident i where i.monitorId in :ids and (i.resolvedAt is null or i.startedAt >= :since) "
+            + "order by i.startedAt desc")
+    List<Incident> findOngoingOrSince(@Param("ids") List<UUID> ids, @Param("since") Instant since, Pageable pageable);
+
     @Modifying
     @Query("delete from Incident i where i.monitorId = :id")
     void deleteByMonitorId(@Param("id") UUID id);

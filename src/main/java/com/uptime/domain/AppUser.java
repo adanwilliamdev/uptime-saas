@@ -27,6 +27,13 @@ public class AppUser {
     @Column(name = "created_at", nullable = false)
     private Instant createdAt = Instant.now();
 
+    /** Endereço da página de status pública ({@code /status/{slug}}); null = página desativada. */
+    @Column(name = "status_slug", length = 64)
+    private String statusSlug;
+
+    @Column(name = "status_title", length = 120)
+    private String statusTitle;
+
     protected AppUser() {
     }
 
@@ -39,4 +46,8 @@ public class AppUser {
     public String getEmail() { return email; }
     public String getHashedPassword() { return hashedPassword; }
     public Instant getCreatedAt() { return createdAt; }
+    public String getStatusSlug() { return statusSlug; }
+    public void setStatusSlug(String statusSlug) { this.statusSlug = statusSlug; }
+    public String getStatusTitle() { return statusTitle; }
+    public void setStatusTitle(String statusTitle) { this.statusTitle = statusTitle; }
 }

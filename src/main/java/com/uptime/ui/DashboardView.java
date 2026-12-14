@@ -27,6 +27,7 @@ import com.uptime.dto.UptimeResponse;
 import com.uptime.service.ApiException;
 import com.uptime.service.MonitorEvents;
 import com.uptime.service.MonitorService;
+import com.uptime.service.StatusPageService;
 import com.uptime.service.UserService;
 import com.vaadin.flow.component.AttachEvent;
 import com.vaadin.flow.component.Component;
@@ -78,6 +79,7 @@ public class DashboardView extends VerticalLayout {
 
     private final MonitorService monitorService;
     private final MonitorEvents events;
+    private final StatusPageService statusPages;
     private final Validator validator;
     private final AppUser user;
 
@@ -106,9 +108,11 @@ public class DashboardView extends VerticalLayout {
     private Registration pollRegistration;
 
     public DashboardView(AuthenticationContext authContext, UserService userService,
-                         MonitorService monitorService, MonitorEvents events, Validator validator) {
+                         MonitorService monitorService, MonitorEvents events, Validator validator,
+                         StatusPageService statusPages) {
         this.monitorService = monitorService;
         this.events = events;
+        this.statusPages = statusPages;
         this.validator = validator;
         this.user = authContext.getPrincipalName()
                 .flatMap(userService::findByEmail)
@@ -141,6 +145,10 @@ public class DashboardView extends VerticalLayout {
         newMonitorButton.addThemeVariants(ButtonVariant.LUMO_PRIMARY, ButtonVariant.LUMO_SMALL);
         newMonitorButton.addClickListener(e -> showForm(!formCard.isVisible()));
 
+        Button statusPage = new Button("Página de status", new Icon(VaadinIcon.GLOBE));
+        statusPage.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
+        statusPage.addClickListener(e -> new StatusPageDialog(user.getId(), monitorService, statusPages).open());
+
         Button logout = new Button("Sair", new Icon(VaadinIcon.SIGN_OUT));
         logout.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_SMALL);
         logout.addClickListener(e -> authContext.logout());
@@ -157,7 +165,7 @@ public class DashboardView extends VerticalLayout {
             }
         });
 
-        header.add(brand, new HorizontalLayout(newMonitorButton, logout, theme));
+        header.add(brand, new HorizontalLayout(newMonitorButton, statusPage, logout, theme));
         return header;
     }
 
@@ -259,6 +267,15 @@ public class DashboardView extends VerticalLayout {
             toast(e.getMessage(), NotificationVariant.LUMO_ERROR);
         }
         refresh();
+    }
+
+    private void checkNow(MonitorResponse m) {
+        try {
+            monitorService.checkNow(user.getId(), m.id());
+            toast("Verificação agendada: o resultado aparece em instantes", NotificationVariant.LUMO_SUCCESS);
+        } catch (ApiException e) {
+            toast(e.getMessage(), NotificationVariant.LUMO_ERROR);
+        }
     }
 
     private static IntegerField intField(String label, int value, int min, int max) {
@@ -480,6 +497,13 @@ public class DashboardView extends VerticalLayout {
             refresh();
         });
 
+        Button check = new Button(new Icon(VaadinIcon.REFRESH));
+        check.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ICON);
+        check.setAriaLabel("Verificar " + m.name() + " agora");
+        check.getElement().setAttribute("title", "Verificar agora");
+        check.setEnabled(m.isActive());
+        check.addClickListener(e -> checkNow(m));
+
         Button pause = new Button(new Icon(m.isActive() ? VaadinIcon.PAUSE : VaadinIcon.PLAY));
         pause.addThemeVariants(ButtonVariant.LUMO_TERTIARY, ButtonVariant.LUMO_ICON);
         pause.setAriaLabel((m.isActive() ? "Pausar " : "Retomar ") + m.name());
@@ -497,7 +521,7 @@ public class DashboardView extends VerticalLayout {
         delete.setAriaLabel("Remover " + m.name());
         delete.addClickListener(e -> deleteMonitor(m));
 
-        HorizontalLayout line = new HorizontalLayout(dot, info, badge, spark, interval, latency, pct, expand, pause, edit, delete);
+        HorizontalLayout line = new HorizontalLayout(dot, info, badge, spark, interval, latency, pct, expand, check, pause, edit, delete);
         line.setWidthFull();
         line.setAlignItems(FlexComponent.Alignment.CENTER);
         line.getStyle().set("flex-wrap", "wrap");

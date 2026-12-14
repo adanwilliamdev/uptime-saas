@@ -64,6 +64,13 @@ public class MonitorController {
         return service.update(CurrentUser.id(jwt), id, request);
     }
 
+    /** Agenda uma checagem imediata (executada pelo agendador em alguns segundos). */
+    @PostMapping("/{id}/check")
+    @ResponseStatus(HttpStatus.ACCEPTED)
+    public MonitorResponse checkNow(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {
+        return service.checkNow(CurrentUser.id(jwt), id);
+    }
+
     @DeleteMapping("/{id}")
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void delete(@AuthenticationPrincipal Jwt jwt, @PathVariable UUID id) {

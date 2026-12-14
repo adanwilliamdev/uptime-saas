@@ -35,7 +35,8 @@ public class SecurityConfig extends VaadinWebSecurity {
                         .requestMatchers(new AntPathRequestMatcher("/api/v1/auth/register"),
                                 new AntPathRequestMatcher("/api/v1/auth/login"),
                                 new AntPathRequestMatcher("/api/v1/auth/refresh"),
-                                new AntPathRequestMatcher("/api/v1/auth/logout")).permitAll()
+                                new AntPathRequestMatcher("/api/v1/auth/logout"),
+                                new AntPathRequestMatcher("/api/v1/public/**")).permitAll()
                         .anyRequest().authenticated())
                 .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults()));
         return http.build();
@@ -44,7 +45,9 @@ public class SecurityConfig extends VaadinWebSecurity {
     @Override
     protected void configure(HttpSecurity http) throws Exception {
         // /health e /metrics ficam na porta de gerenciamento (management.server.port), não nesta cadeia.
-        http.authorizeHttpRequests(a -> a.requestMatchers(new AntPathRequestMatcher("/health/**")).permitAll());
+        // /status/** é a página de status pública (somente leitura, sem login).
+        http.authorizeHttpRequests(a -> a.requestMatchers(new AntPathRequestMatcher("/health/**"),
+                new AntPathRequestMatcher("/status/**")).permitAll());
         super.configure(http);
         setLoginView(http, LoginView.class);
     }

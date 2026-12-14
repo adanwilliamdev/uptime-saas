@@ -15,6 +15,8 @@ Desenvolvida integralmente em **Java 21**, incluindo backend e frontend, com foc
 - 📊 **Histórico e indicadores:** uptime, latência média, percentil p95 e histórico de verificações.
 - ⚡ **Atualização em tempo real:** sincronização automática do dashboard utilizando Vaadin Push.
 - 📈 **Observabilidade:** métricas Prometheus em `/metrics` e verificação de saúde em `/health` (porta de gerenciamento 8081).
+- 🌍 **Página de status pública (opt-in):** endereço próprio (`/status/{slug}`), você escolhe quais monitores aparecem; mostra estado geral, uptime de 30 dias e incidentes recentes, sem expor URLs nem causas técnicas.
+- 🔁 **Verificar agora:** força uma checagem imediata de um monitor (API e botão no dashboard), com limite por monitor.
 - 🗄️ **Persistência e versionamento:** PostgreSQL com migrations gerenciadas pelo Flyway.
 
 ## 🧩 Stack Tecnológica
@@ -61,14 +63,17 @@ src/main/java
     ├── dto/           Contratos da API (Java Records)
     │
     ├── service/
-    │   ├── CheckRecorder, MonitorCheckRunner, MonitorScheduler, DueTracker
-    │   ├── JdkHttpChecker, UrlGuard     (checagem HTTP com proteção SSRF)
-    │   ├── NotificationService, MonitorEvents, UptimeMetrics
+    │   ├── CheckRecorder, MonitorCheckRunner, MonitorScheduler, MonitorClaimService
+    │   ├── SafeHttpChecker, SafeHttpClients, UrlGuard   (checagem HTTP com proteção SSRF)
+    │   ├── NotificationService, IncidentNotifier, NotificationRetryScheduler
+    │   ├── MonitorEvents, PgEventRelay, UptimeMetrics
+    │   ├── StatusPageService, StatusPageHtml, StatusSummary   (página de status pública)
+    │   ├── RefreshTokenService
     │   ├── MonitorService, UserService, TokenService
     │   ├── LoginAttemptService          (anti força bruta)
     │   └── PingLogRetention             (limpeza do histórico)
     │
-    ├── api/           Controllers REST
+    ├── api/           Controllers REST (inclui PublicStatusController, sem login)
     └── ui/            LoginView, RegisterView, DashboardView, SvgCharts
 ```
 
@@ -189,6 +194,7 @@ A aplicação disponibiliza endpoints REST versionados em `/api/v1`.
 | GET | `/api/v1/monitors` | Listar monitores |
 | POST | `/api/v1/monitors` | Criar monitor |
 | PATCH | `/api/v1/monitors/{id}` | Atualizar configurações |
+| POST | `/api/v1/monitors/{id}/check` | Agendar checagem imediata (202; 409 se pausado; 429 se checado há < 10 s) |
 | DELETE | `/api/v1/monitors/{id}` | Remover monitor |
 
 ### Histórico e incidentes
@@ -199,6 +205,27 @@ A aplicação disponibiliza endpoints REST versionados em `/api/v1`.
 | GET | `/api/v1/monitors/{id}/uptime` | Consultar disponibilidade e latência |
 | GET | `/api/v1/monitors/{id}/history` | Consultar histórico agregado |
 | GET | `/api/v1/monitors/{id}/incidents` | Consultar incidentes |
+
+### Autenticação (tokens)
+
+| Método | Endpoint | Descrição |
+|---|---|---|
+| POST | `/api/v1/auth/refresh` | Troca o refresh token por um novo par (rotação) |
+| POST | `/api/v1/auth/logout` | Revoga o refresh token |
+
+### Página de status pública
+
+| Método | Endpoint | Descrição |
+|---|---|---|
+| GET | `/api/v1/status-page` | Configuração atual (autenticado) |
+| PUT | `/api/v1/status-page` | Ativa/atualiza: `{"slug","title","monitor_ids":[...]}` (409 se o endereço já existe) |
+| DELETE | `/api/v1/status-page` | Desativa e torna todos os monitores privados |
+| GET | `/api/v1/public/status/{slug}` | Visão pública em JSON (**sem login**) |
+| GET | `/status/{slug}` | Visão pública em HTML (**sem login**) |
+
+Exemplo: `curl -X PUT /api/v1/status-page -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" -d '{"slug":"acme","title":"Acme","monitor_ids":["<id>"]}'`
+
+A visão pública só inclui nome, estado, uptime (30 dias), latência média e duração dos incidentes. URL monitorada, webhook, e-mail e a causa técnica dos incidentes **não** são expostos. Respostas têm `Cache-Control: public, max-age=30`.
 
 ### Observabilidade
 
@@ -247,7 +274,8 @@ O sistema acompanha indicadores importantes para análise de disponibilidade e d
 - **Limites por conta:** `MAX_MONITORS_PER_USER` evita abuso de recursos.
 - **Segredos:** `SECRET_KEY` e a senha do banco são obrigatórias; fora dos profiles `dev`/`test` a aplicação **falha na inicialização** se estiverem ausentes, fracas ou com valor de exemplo (veja `infra/.env.example`). O Postgres do `docker-compose` escuta apenas em `127.0.0.1`.
 - **Rate limit por IP:** `AUTH_REQUESTS_PER_MINUTE` limita login e cadastro por IP (HTTP 429). Atrás de proxy reverso, configure `server.forward-headers-strategy=native` para enxergar o IP real.
-- **JWT:** os tokens carregam e validam `iss` (`JWT_ISSUER`). Ainda não há refresh token nem revogação.
+- **JWT:** os tokens carregam e validam `iss` (`JWT_ISSUER`). Refresh token com rotação e revogação: veja abaixo.
+- **Página de status pública:** é opt-in (nada é público por padrão), o texto do usuário é escapado no HTML, a resposta usa CSP restritiva e `noindex`, e endereço inexistente e desativado retornam o mesmo 404. As rotas públicas **não têm rate limit por IP** na aplicação: em produção, deixe um CDN/proxy reverso à frente (o cache de 30 s ajuda).
 - **`/health` e `/metrics`** ficam em porta separada (`MANAGEMENT_PORT`, padrão 8081), que o compose não publica. Aponte o Prometheus para essa porta pela rede interna.
 - **Várias instâncias:** o agendamento é feito no banco (`next_check_at` + `FOR UPDATE SKIP LOCKED`), o reenvio de alertas usa reivindicação atômica e o dashboard recebe eventos de todas as instâncias via PostgreSQL `LISTEN/NOTIFY`. Ainda são **por instância** (em memória): o limite de tentativas de login e o rate limit por IP.
 - **Anti-SSRF / DNS rebinding:** as checagens e webhooks usam um cliente HTTP cujo resolvedor DNS valida todos os IPs e conecta exatamente neles (sem segunda resolução). Redirects são revalidados a cada salto.

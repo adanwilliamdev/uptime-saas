@@ -79,6 +79,10 @@ public class Monitor {
     @Column(name = "expected_keyword", length = 200)
     private String expectedKeyword;
 
+    /** Exibido na página de status pública do dono? Só vale se o usuário ativou a página. */
+    @Column(name = "is_public", nullable = false)
+    private boolean publicVisible = false;
+
     protected Monitor() {
     }
 
@@ -134,4 +138,6 @@ public class Monitor {
     public void setExpectedKeyword(String expectedKeyword) { this.expectedKeyword = expectedKeyword; }
     public String getNotifyEmail() { return notifyEmail; }
     public void setNotifyEmail(String v) { this.notifyEmail = v; }
+    public boolean isPublicVisible() { return publicVisible; }
+    public void setPublicVisible(boolean publicVisible) { this.publicVisible = publicVisible; }
 }

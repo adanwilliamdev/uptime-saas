@@ -31,6 +31,9 @@ import com.uptime.repository.PingLogRepository;
 @Service
 public class MonitorService {
 
+    /** Intervalo mínimo entre uma checagem e o pedido de "verificar agora". */
+    private static final int CHECK_NOW_MIN_GAP_SECONDS = 10;
+
     private final MonitorRepository monitors;
     private final PingLogRepository pingLogs;
     private final IncidentRepository incidents;
@@ -140,6 +143,26 @@ public class MonitorService {
         if (r.failureThreshold() != null) m.setFailureThreshold(r.failureThreshold());
         if (r.notifyWebhookUrl() != null) m.setNotifyWebhookUrl(blankToNull(r.notifyWebhookUrl()));
         if (r.notifyEmail() != null) m.setNotifyEmail(blankToNull(r.notifyEmail()));
+        return MonitorResponse.from(m);
+    }
+
+    /**
+     * Pede uma checagem imediata: o monitor passa a estar "vencido" e o agendador o pega no próximo tick
+     * (alguns segundos), com o mesmo fluxo de incidentes e alertas de qualquer checagem. Limitado por
+     * monitor para que a chamada não vire um jeito de contornar o intervalo mínimo.
+     */
+    @Transactional
+    public MonitorResponse checkNow(UUID userId, UUID monitorId) {
+        Monitor m = owned(userId, monitorId);
+        if (!m.isActive()) {
+            throw new ApiException(HttpStatus.CONFLICT, "Monitor pausado: retome-o antes de verificar");
+        }
+        Instant last = m.getLastCheckedAt();
+        if (last != null && last.isAfter(Instant.now().minusSeconds(CHECK_NOW_MIN_GAP_SECONDS))) {
+            throw new ApiException(HttpStatus.TOO_MANY_REQUESTS,
+                    "Este monitor foi verificado há instantes. Aguarde alguns segundos.");
+        }
+        m.setNextCheckAt(null);
         return MonitorResponse.from(m);
     }
 
